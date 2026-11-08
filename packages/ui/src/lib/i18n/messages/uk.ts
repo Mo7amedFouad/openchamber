@@ -16,6 +16,8 @@ import { htmlRenderI18n } from './html-render.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n';
+import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { usageStatsI18n } from './usage-stats.i18n';
@@ -25,6 +27,9 @@ import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { usageToolI18n } from './usage-tool.i18n';
+import { openchamberToolOutputI18n } from './openchamber-tool-output.i18n';
+import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
 import { snippetsI18n } from './snippets.i18n';
@@ -201,6 +206,8 @@ export const dict: Record<I18nKey, string> = {
   ...documentToolbarI18n.uk,
   ...uiBlocksI18n.uk,
   ...updateDialogCanaryI18n.uk,
+  ...aboutReleaseNotesI18n.uk,
+  ...updateCheckErrorsI18n.uk,
   ...secretRequestI18n.uk,
   ...sessionNoticesI18n.uk,
   ...usageStatsI18n.uk,
@@ -210,6 +217,9 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n.uk,
   ...consoleBudgetsI18n.uk,
   ...imageToolI18n.uk,
+  ...usageToolI18n.uk,
+  ...openchamberToolOutputI18n.uk,
+  ...opencodeToolOutputI18n.uk,
   ...agentStatusI18n.uk,
   ...snippetsI18n.uk,
   ...sidebarWorkI18n.uk,
@@ -316,7 +326,6 @@ export const dict: Record<I18nKey, string> = {
   "layout.mainTab.terminal": "Термінал",
   "layout.mainTab.context": "Контекст",
   "mobile.nav.aria": "Мобільна навігація",
-  "mobile.connect.welcome.title": "Підключись до OpenChamber",
   "mobile.connect.welcome.description": "Додай адресу сервера або відскануй QR-код pairing, щоб почати користуватись мобільною апкою.",
   "mobile.connect.url.label": "Адреса сервера",
   "mobile.connect.url.placeholder": "http://192.168.1.74:2606",
@@ -341,8 +350,13 @@ export const dict: Record<I18nKey, string> = {
   "mobile.connect.scan.failed": "Не вдалося відсканувати QR-код. Спробуй ще раз або введи адресу вручну.",
   "mobile.connect.scan.invalid": "Це не QR-код підключення OpenChamber.",
   "mobile.connect.scan.unsupported": "Сканування QR доступне лише у встановленій мобільній апці.",
-  "mobile.connect.saved.title": "Збережені підключення",
-  "mobile.connect.saved.empty": "Збережених підключень ще немає.",
+  "mobile.connect.firstRun.title": "Ваші агенти, де б ви не були.",
+  "mobile.connect.firstRun.description": "Підключіться до OpenChamber на вашому компʼютері.",
+  "mobile.connect.firstRun.scanHint": "З «Додати пристрій»",
+  "mobile.connect.firstRun.addressHint": "Адреса і токен",
+  "mobile.connect.lastConnected": "Останнє підключення",
+  "mobile.connect.saved.other": "Інші",
+  "mobile.instances.actionsAria": "Дії для {label}",
   "mobile.connect.relay.badge": "через OpenChamber Relay",
   "mobile.connect.error.urlRequired": "Введи адресу сервера.",
   "mobile.connect.splash.connectingTo": "Підключення до пристрою:",
@@ -356,9 +370,7 @@ export const dict: Record<I18nKey, string> = {
   "mobile.instances.editTitle": "Редагувати інстанс",
   "mobile.instances.edit": "Редагувати",
   "mobile.instances.delete": "Видалити",
-  "mobile.instances.deleteAria": "Видалити {label}",
   "mobile.instances.confirmDeleteAria": "Підтвердити видалення {label}",
-  "mobile.instances.cancelDeleteAria": "Залишити {label}",
   "mobile.instances.cancelEdit": "Скасувати",
   "mobile.instances.label.label": "Назва",
   "mobile.instances.label.placeholder": "Необовʼязкова назва",
@@ -784,6 +796,9 @@ export const dict: Record<I18nKey, string> = {
   "chat.backgroundShells.stopAll": "Зупинити всі",
   "chat.backgroundShells.stopAria": "Зупинити {command}",
   "chat.backgroundShells.elapsed": "Працює {duration}",
+  "chat.backgroundWork.aria": "Робота у фоні",
+  "chat.backgroundWork.count": "У фоні: {count}",
+  "chat.backgroundImages.generating": "Генерується картинка",
   "sessions.sidebar.session.menu.share": "Поділитися",
   "sessions.sidebar.session.menu.copied": "Скопійовано",
   "sessions.sidebar.session.menu.copyLink": "Копіювати посилання",
@@ -823,6 +838,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.session.status.unread": "Непрочитані оновлення",
   "sessions.sidebar.session.status.backgroundSubagent": "Субагент працює у фоні",
   "sessions.sidebar.session.status.backgroundCommand": "Команда працює у фоні",
+  "sessions.sidebar.session.status.backgroundImage": "Картинка генерується у фоні",
   'sessions.sidebar.session.status.waitingOnPullRequest': 'Чекає на перевірки або ревʼю',
   "sessions.sidebar.session.status.pinned": "Закріплена сесія",
   "sessions.sidebar.session.status.movingToWorktree": "Перенесення сесії в новий worktree",
@@ -1251,6 +1267,9 @@ export const dict: Record<I18nKey, string> = {
   "magicPrompts.toast.loadFailed": "Не вдалося завантажити магічні промпти. Нічого не надіслано.",
   "gitView.empty.notGitRepository": "Цей каталог не є репозиторієм Git",
   "gitView.empty.notGitRepositoryDescription": "Ініціалізуйте Git у цьому каталозі або відкрийте сховище.",
+  "gitView.empty.repositoryUnreadable": "Git не зміг прочитати цю теку",
+  "gitView.empty.repositoryUnreadableDescription": "Ось що відповів Git. Виправте це й спробуйте ще раз.",
+  "gitView.empty.repositoryUnreadableRetry": "Спробувати ще раз",
   "gitView.empty.selectSessionOrDirectory": "Виберіть сесію або каталог, щоб переглянути статус Git",
   "gitView.empty.worktreeFeaturesUnavailable": "У цьому режимі робочої області функції worktree недоступні.",
   "gitView.empty.worktreeSetupDescription": "Завершення налаштування worktree та підготовка стану сховища.",
@@ -1656,6 +1675,13 @@ export const dict: Record<I18nKey, string> = {
   "sidebarFilesTree.toast.uploaded": "Файли завантажено",
   "sidebarFilesTree.toast.uploadedWithoutConflicts": "Файли без конфліктів завантажено",
   "sidebarFilesTree.toast.uploadFailed": "Деякі файли не вдалося завантажити",
+  "sidebarFilesTree.toast.uploadFailedTooLarge": "{name} перевищує ліміт завантаження {limit}",
+  "sidebarFilesTree.toast.uploadFailedPermission": "Не вдалося зберегти {name}, тека недоступна для запису",
+  "sidebarFilesTree.toast.uploadFailedOutsideWorkspace": "Не вдалося зберегти {name}, тека поза відкритим проєктом",
+  "sidebarFilesTree.toast.uploadFailedFolderMissing": "Не вдалося зберегти {name}, теки більше не існує",
+  "sidebarFilesTree.toast.uploadFailedUnknown": "Не вдалося завантажити {name}",
+  "sidebarFilesTree.toast.uploadFailedAndMoreSingle": "і ще не вдалося завантажити файл: {count}",
+  "sidebarFilesTree.toast.uploadFailedAndMorePlural": "і ще не вдалося завантажити файлів: {count}",
   "sidebarFilesTree.drop.target": "Завантажити в {path}",
   "sidebarFilesTree.drop.uploading": "Завантаження файлів у {path}",
   "sidebarFilesTree.drop.moveTarget": "Перемістити в {path}",
@@ -1796,6 +1822,7 @@ export const dict: Record<I18nKey, string> = {
   "contextSidebar.empty.openSession": "Відкрийте сесію, щоб перевірити контекст.",
   "contextSidebar.section.context": "Контекст",
   "contextSidebar.section.lastAssistantMessage": "Останнє повідомлення асистента",
+  "contextSidebar.section.sessionTotals": "Підсумки сесії",
   "contextSidebar.section.rawMessages": "Необроблені повідомлення",
   "contextSidebar.context.percentUsed": "{percent}% використано",
   "contextSidebar.breakdown.user": "Користувач",
@@ -1899,14 +1926,11 @@ export const dict: Record<I18nKey, string> = {
   "diffView.actions.expandAll": "Розгорнути все",
   "diffView.actions.collapseAll": "Згорнути все",
   "diffView.actions.hideWhitespace": "Приховати зміни пробілів",
-  "diffView.whitespace.hidden": "Зміни пробілів приховано",
   "diffView.layout.sideBySide": "Вигляд поруч",
   "diffView.actions.wrapLines": "Переносити рядки",
   "diffView.actions.moreActions": "Більше дій",
-  "diffView.whitespace.shown": "Зміни пробілів показано",
   "diffView.actions.openFileInEditorAtChange": "Відкрити цей файл у редакторі на зміні",
   "diffView.actions.openFileAtFirstChangedLine": "Відкрити цей файл у першому зміненому рядку",
-  'diffView.actions.review': 'Ревʼю',
   'diffView.actions.reviewAria': 'Поревʼювати зміни',
   'diffView.reviewDialog.title': 'Ревʼю змін',
   'diffView.reviewDialog.description': 'Запустити окрему сесію ревʼю для поточних змін.',
@@ -2058,6 +2082,7 @@ export const dict: Record<I18nKey, string> = {
   "inlineComment.actions.editComment": "Редагувати коментар",
   "inlineComment.actions.deleteComment": "Видалити коментар",
   "inlineComment.toast.selectSessionToSave": "Виберіть сесію, щоб зберегти коментар",
+  "inlineComment.toast.noRoom": "Не вдалося зберегти коментар: ненадіслані коментарі зайняли весь доступний простір. Надішліть або видаліть деякі з них у цій чи іншій сесії та спробуйте ще раз.",
   "header.services.openWithCurrent": "Відкрити інстанс, використання та MCP (поточний: {current})",
   "header.services.open": "Відкрити сервіси, використання та MCP",
   "header.services.title": "Сервіси",
@@ -2664,6 +2689,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.chatInput.largeTextPaste.inline": "Вставити в повідомлення",
   "chat.chatInput.toast.addedFileMentions": "Додано згадки файлів {count}",
   "chat.chatInput.toast.attachFileFailed": "Не вдалося прикріпити файл",
+  "chat.chatInput.mentionChip.editHint": "Двічі клацніть, щоб редагувати як текст",
   "chat.chatInput.toast.attachNamedFailed": "Не вдалося прикріпити {name}",
   "chat.chatInput.toast.unsupportedAttachmentModalities": "{model} не підтримує вхідні дані {modalities}, потрібні для {files}. Повідомлення все одно можна надіслати, але ці вкладення можуть бути проігноровані.",
   "chat.chatInput.toast.imagesSaving": "Зберігаю {files}…",
@@ -3731,6 +3757,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.toast.branchCreatedLocally': 'Branch created locally, but failed to set upstream.',
   'gitView.toast.pushedToUpstream': 'Pushed to {name}',
   'gitView.toast.pulledFromRemote': 'Отримано зміни з {name}',
+  'gitView.toast.remoteUrlUserinfo': 'Приберіть імʼя перед @ з адреси remote',
   'chat.formCard.inputNeeded': 'Потрібна відповідь',
   'chat.formCard.fromSubagent': 'від субагента',
   'chat.formCard.required': 'Обовʼязково',

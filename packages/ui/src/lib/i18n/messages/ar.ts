@@ -15,6 +15,8 @@ import { htmlRenderI18n } from './html-render.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n';
+import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { usageStatsI18n } from './usage-stats.i18n';
@@ -24,6 +26,9 @@ import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { usageToolI18n } from './usage-tool.i18n';
+import { openchamberToolOutputI18n } from './openchamber-tool-output.i18n';
+import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
 import { snippetsI18n } from './snippets.i18n';
@@ -241,7 +246,6 @@ export const dict = {
   'layout.mainTab.terminal': 'الطرفية',
   'layout.mainTab.context': 'السياق',
   'mobile.nav.aria': 'التنقل في الجوال',
-  'mobile.connect.welcome.title': 'الاتصال بـ OpenChamber',
   'mobile.connect.welcome.description': 'أضف عنوان URL لخادم أو امسح رمز QR للإقران لبدء استخدام تطبيق الجوال.',
   'mobile.connect.url.label': 'عنوان URL للخادم',
   'mobile.connect.url.placeholder': 'http://192.168.1.74:2606',
@@ -266,8 +270,13 @@ export const dict = {
   'mobile.connect.scan.failed': 'تعذّر مسح رمز QR هذا. حاول مجددًا أو أدخل عنوان URL يدويًا.',
   'mobile.connect.scan.invalid': 'رمز QR هذا ليس رمز اتصال OpenChamber.',
   'mobile.connect.scan.unsupported': 'مسح رموز QR متاح فقط في تطبيق الجوال المثبّت.',
-  'mobile.connect.saved.title': 'الاتصالات المحفوظة',
-  'mobile.connect.saved.empty': 'لا توجد اتصالات محفوظة بعد.',
+  'mobile.connect.firstRun.title': 'وكلاؤك، أينما كنت.',
+  'mobile.connect.firstRun.description': 'اتصل بـ OpenChamber الذي يعمل على حاسوبك.',
+  'mobile.connect.firstRun.scanHint': 'من «إضافة جهاز»',
+  'mobile.connect.firstRun.addressHint': 'العنوان والرمز',
+  'mobile.connect.lastConnected': 'آخر اتصال',
+  'mobile.connect.saved.other': 'أخرى',
+  'mobile.instances.actionsAria': 'إجراءات {label}',
   'mobile.connect.relay.badge': 'عبر مرحّل OpenChamber',
   'mobile.connect.error.urlRequired': 'أدخل عنوان URL للخادم.',
   'mobile.connect.splash.connectingTo': 'جارٍ الاتصال بالجهاز:',
@@ -281,9 +290,7 @@ export const dict = {
   'mobile.instances.editTitle': 'تعديل النسخة',
   'mobile.instances.edit': 'تعديل',
   'mobile.instances.delete': 'حذف',
-  'mobile.instances.deleteAria': 'حذف {label}',
   'mobile.instances.confirmDeleteAria': 'تأكيد حذف {label}',
-  'mobile.instances.cancelDeleteAria': 'الإبقاء على {label}',
   'mobile.instances.cancelEdit': 'إلغاء',
   'mobile.instances.label.label': 'الاسم',
   'mobile.instances.label.placeholder': 'اسم عرض اختياري',
@@ -714,6 +721,9 @@ export const dict = {
   'chat.backgroundShells.stopAll': 'إيقاف الكل',
   'chat.backgroundShells.stopAria': 'إيقاف {command}',
   'chat.backgroundShells.elapsed': 'قيد التشغيل منذ {duration}',
+  'chat.backgroundWork.aria': 'عمل في الخلفية',
+  'chat.backgroundWork.count': 'في الخلفية: {count}',
+  'chat.backgroundImages.generating': 'جارٍ إنشاء صورة',
   'sessions.sidebar.session.menu.share': 'مشاركة',
   'sessions.sidebar.session.menu.copied': 'تم النسخ',
   'sessions.sidebar.session.menu.copyLink': 'نسخ الرابط',
@@ -753,6 +763,7 @@ export const dict = {
   'sessions.sidebar.session.status.unread': 'تحديثات غير مقروءة',
   'sessions.sidebar.session.status.backgroundSubagent': 'وكيل فرعي يعمل في الخلفية',
   'sessions.sidebar.session.status.backgroundCommand': 'أمر يعمل في الخلفية',
+  'sessions.sidebar.session.status.backgroundImage': 'صورة قيد الإنشاء في الخلفية',
   'sessions.sidebar.session.status.waitingOnPullRequest': 'بانتظار الفحوصات أو مراجعة',
   'sessions.sidebar.session.status.pinned': 'جلسة مثبّتة',
   'sessions.sidebar.session.status.movingToWorktree': 'جارٍ نقل الجلسة إلى شجرة عمل جديدة',
@@ -1190,6 +1201,9 @@ export const dict = {
   'magicPrompts.toast.loadFailed': 'تعذّر تحميل الموجّهات السحرية. لم يُرسَل شيء.',
   'gitView.empty.notGitRepository': 'هذا المجلد ليس مستودع Git',
   'gitView.empty.notGitRepositoryDescription': 'هيّئ Git في هذا المجلد أو افتح مستودعًا.',
+  'gitView.empty.repositoryUnreadable': 'تعذّر على Git قراءة هذا المجلد',
+  'gitView.empty.repositoryUnreadableDescription': 'هذا ما قاله Git. أصلح المشكلة ثم أعد المحاولة.',
+  'gitView.empty.repositoryUnreadableRetry': 'إعادة المحاولة',
   'gitView.empty.selectSessionOrDirectory': 'حدّد جلسة أو مجلدًا لعرض حالة Git',
   'gitView.empty.worktreeFeaturesUnavailable': 'ميزات شجرة العمل (worktree) غير متاحة في وضع مساحة العمل هذا.',
   'gitView.empty.worktreeSetupDescription': 'جارٍ إنهاء إعداد شجرة العمل (worktree) وتجهيز حالة المستودع.',
@@ -1289,6 +1303,7 @@ export const dict = {
   'gitView.toast.enterCommitMessage': 'أدخل رسالة الإيداع',
   'gitView.toast.fetchedFromRemote': 'تم الجلب من {name}',
   'gitView.toast.pulledFromRemote': 'تم السحب من {name}',
+  'gitView.toast.remoteUrlUserinfo': 'احذف الاسم قبل @ من عنوان URL البعيد',
   'gitView.toast.generateCommitMessageFailed': 'تعذّر إنشاء رسالة الإيداع',
   'gitView.toast.mergeAborted': 'أُلغي الدمج',
   'gitView.toast.mergeCompleted': 'اكتمل الدمج',
@@ -1626,6 +1641,13 @@ export const dict = {
   'sidebarFilesTree.toast.uploaded': 'تم رفع الملفات',
   'sidebarFilesTree.toast.uploadedWithoutConflicts': 'تم رفع الملفات التي لا تعارض فيها',
   'sidebarFilesTree.toast.uploadFailed': 'تعذّر رفع بعض الملفات',
+  'sidebarFilesTree.toast.uploadFailedTooLarge': '{name} أكبر من حد الرفع {limit}',
+  'sidebarFilesTree.toast.uploadFailedPermission': 'تعذّر حفظ {name} لأن المجلد لا يسمح بالكتابة',
+  'sidebarFilesTree.toast.uploadFailedOutsideWorkspace': 'تعذّر حفظ {name} لأن المجلد خارج المشروع المفتوح',
+  'sidebarFilesTree.toast.uploadFailedFolderMissing': 'تعذّر حفظ {name} لأن المجلد لم يعد موجودًا',
+  'sidebarFilesTree.toast.uploadFailedUnknown': 'تعذّر رفع {name}',
+  'sidebarFilesTree.toast.uploadFailedAndMoreSingle': 'وفشل رفع {count} ملف آخر',
+  'sidebarFilesTree.toast.uploadFailedAndMorePlural': 'وفشل رفع ملفات أخرى: {count}',
   'sidebarFilesTree.drop.target': 'رفع إلى {path}',
   'sidebarFilesTree.drop.uploading': 'جارٍ رفع الملفات إلى {path}',
   'sidebarFilesTree.dialog.uploadConflicts.title': 'استبدال الملفات الموجودة؟',
@@ -1758,6 +1780,7 @@ export const dict = {
   'contextSidebar.empty.openSession': 'افتح جلسة لفحص السياق.',
   'contextSidebar.section.context': 'السياق',
   'contextSidebar.section.lastAssistantMessage': 'آخر رسالة من المساعد',
+  'contextSidebar.section.sessionTotals': 'إجماليات الجلسة',
   'contextSidebar.section.rawMessages': 'الرسائل الخام',
   'contextSidebar.context.percentUsed': '{percent}% مستخدم',
   'contextSidebar.breakdown.user': 'المستخدم',
@@ -1863,7 +1886,6 @@ export const dict = {
   'diffView.actions.hideWhitespace': 'إخفاء تغييرات المسافات البيضاء',
   'diffView.actions.openFileInEditorAtChange': 'فتح هذا الملف في المحرر عند التغيير',
   'diffView.actions.openFileAtFirstChangedLine': 'فتح هذا الملف عند أول سطر متغير',
-  'diffView.actions.review': 'مراجعة',
   'diffView.actions.reviewAria': 'مراجعة التغييرات',
   'diffView.reviewDialog.title': 'مراجعة التغييرات',
   'diffView.reviewDialog.description': 'ابدأ جلسة مراجعة منفصلة للتغييرات الحالية.',
@@ -2003,6 +2025,7 @@ export const dict = {
   'inlineComment.actions.editComment': 'تعديل التعليق',
   'inlineComment.actions.deleteComment': 'حذف التعليق',
   'inlineComment.toast.selectSessionToSave': 'اختر جلسة لحفظ التعليق',
+  'inlineComment.toast.noRoom': 'تعذّر حفظ التعليق: استهلكت التعليقات غير المرسلة المساحة المتاحة. أرسل بعضها أو احذفه، في هذه الجلسة أو في جلسة أخرى، ثم حاول مرة أخرى.',
   'header.services.openWithCurrent': 'فتح النسخة والاستخدام وMCP (الحالية: {current})',
   'header.services.open': 'فتح الخدمات والاستخدام وMCP',
   'header.services.title': 'الخدمات',
@@ -2621,6 +2644,7 @@ export const dict = {
   'chat.chatInput.largeTextPaste.inline': 'لصق مباشرة',
   'chat.chatInput.toast.addedFileMentions': 'تمت إضافة إشارات إلى {count} ملف',
   'chat.chatInput.toast.attachFileFailed': 'تعذّر إرفاق الملف',
+  'chat.chatInput.mentionChip.editHint': 'انقر نقرًا مزدوجًا للتعديل كنص',
   'chat.chatInput.toast.attachNamedFailed': 'تعذّر إرفاق {name}',
   'chat.chatInput.toast.unsupportedAttachmentModalities': 'لا يدعم {model} إدخال {modalities} المطلوب لـ {files}. لا يزال بإمكانك إرسال الرسالة، لكن قد يتم تجاهل هذه المرفقات.',
   'chat.chatInput.toast.imagesSaving': 'جارٍ حفظ {files}…',
@@ -3897,6 +3921,8 @@ export const dict = {
   ...documentToolbarI18n.ar,
   ...uiBlocksI18n.ar,
   ...updateDialogCanaryI18n.ar,
+  ...aboutReleaseNotesI18n.ar,
+  ...updateCheckErrorsI18n.ar,
   ...secretRequestI18n.ar,
   ...sessionNoticesI18n.ar,
   ...usageStatsI18n.ar,
@@ -3906,6 +3932,9 @@ export const dict = {
   ...heapSnapshotI18n.ar,
   ...consoleBudgetsI18n.ar,
   ...imageToolI18n.ar,
+  ...usageToolI18n.ar,
+  ...openchamberToolOutputI18n.ar,
+  ...opencodeToolOutputI18n.ar,
   ...agentStatusI18n.ar,
   ...snippetsI18n.ar,
   ...sidebarWorkI18n.ar,
@@ -3985,11 +4014,9 @@ export const dict = {
   'sidebarFilesTree.dialog.move.confirm': 'نقل',
   'sidebarFilesTree.dialog.move.neverAsk': 'عدم السؤال مرة أخرى',
   'filesView.editor.toast.contentsCopied': 'تم نسخ محتوى الملف',
-  'diffView.whitespace.hidden': 'تغييرات المسافات مخفية',
   'diffView.layout.sideBySide': 'العرض جنبًا إلى جنب',
   'diffView.actions.wrapLines': 'التفاف الأسطر',
   'diffView.actions.moreActions': 'إجراءات أخرى',
-  'diffView.whitespace.shown': 'تغييرات المسافات ظاهرة',
   'session.newWorktree.trust.skip': 'تخطٍّ',
   'chat.revertPopover.toast.restoreFailed': 'تعذّرت استعادة الرسائل المتراجع عنها',
   'notifications.error.bodyFallback': 'حدث خطأ',

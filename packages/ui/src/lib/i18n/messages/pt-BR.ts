@@ -16,6 +16,8 @@ import { htmlRenderI18n } from './html-render.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n';
+import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { usageStatsI18n } from './usage-stats.i18n';
@@ -25,6 +27,9 @@ import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { usageToolI18n } from './usage-tool.i18n';
+import { openchamberToolOutputI18n } from './openchamber-tool-output.i18n';
+import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
 import { snippetsI18n } from './snippets.i18n';
@@ -201,6 +206,8 @@ export const dict: Record<I18nKey, string> = {
   ...documentToolbarI18n['pt-BR'],
   ...uiBlocksI18n['pt-BR'],
   ...updateDialogCanaryI18n['pt-BR'],
+  ...aboutReleaseNotesI18n['pt-BR'],
+  ...updateCheckErrorsI18n['pt-BR'],
   ...secretRequestI18n['pt-BR'],
   ...sessionNoticesI18n['pt-BR'],
   ...usageStatsI18n['pt-BR'],
@@ -210,6 +217,9 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n['pt-BR'],
   ...consoleBudgetsI18n['pt-BR'],
   ...imageToolI18n['pt-BR'],
+  ...usageToolI18n['pt-BR'],
+  ...openchamberToolOutputI18n['pt-BR'],
+  ...opencodeToolOutputI18n['pt-BR'],
   ...agentStatusI18n['pt-BR'],
   ...snippetsI18n['pt-BR'],
   ...sidebarWorkI18n['pt-BR'],
@@ -316,7 +326,6 @@ export const dict: Record<I18nKey, string> = {
   "layout.mainTab.terminal": "Terminal",
   "layout.mainTab.context": "Contexto",
   "mobile.nav.aria": "Navegação móvel",
-  "mobile.connect.welcome.title": "Conectar ao OpenChamber",
   "mobile.connect.welcome.description": "Adicione a URL de um servidor ou leia um código QR de pareamento para começar a usar o app móvel.",
   "mobile.connect.url.label": "URL do servidor",
   "mobile.connect.url.placeholder": "http://192.168.1.74:2606",
@@ -341,8 +350,13 @@ export const dict: Record<I18nKey, string> = {
   "mobile.connect.scan.failed": "Não foi possível ler esse código QR. Tente novamente ou digite a URL manualmente.",
   "mobile.connect.scan.invalid": "Esse código QR não é um código de conexão do OpenChamber.",
   "mobile.connect.scan.unsupported": "A leitura de QR só está disponível no app móvel instalado.",
-  "mobile.connect.saved.title": "Conexões salvas",
-  "mobile.connect.saved.empty": "Nenhuma conexão salva ainda.",
+  "mobile.connect.firstRun.title": "Seus agentes, onde você estiver.",
+  "mobile.connect.firstRun.description": "Conecte-se ao OpenChamber no seu computador.",
+  "mobile.connect.firstRun.scanHint": "Em «Adicionar dispositivo»",
+  "mobile.connect.firstRun.addressHint": "URL e token",
+  "mobile.connect.lastConnected": "Última conexão",
+  "mobile.connect.saved.other": "Outros",
+  "mobile.instances.actionsAria": "Ações de {label}",
   "mobile.connect.relay.badge": "via OpenChamber Relay",
   "mobile.connect.error.urlRequired": "Informe a URL de um servidor.",
   "mobile.connect.splash.connectingTo": "Conectando ao dispositivo:",
@@ -356,9 +370,7 @@ export const dict: Record<I18nKey, string> = {
   "mobile.instances.editTitle": "Editar instância",
   "mobile.instances.edit": "Editar",
   "mobile.instances.delete": "Excluir",
-  "mobile.instances.deleteAria": "Excluir {label}",
   "mobile.instances.confirmDeleteAria": "Confirmar exclusão de {label}",
-  "mobile.instances.cancelDeleteAria": "Manter {label}",
   "mobile.instances.cancelEdit": "Cancelar",
   "mobile.instances.label.label": "Nome",
   "mobile.instances.label.placeholder": "Nome de exibição opcional",
@@ -784,6 +796,9 @@ export const dict: Record<I18nKey, string> = {
   "chat.backgroundShells.stopAll": "Parar todos",
   "chat.backgroundShells.stopAria": "Parar {command}",
   "chat.backgroundShells.elapsed": "Em execução há {duration}",
+  "chat.backgroundWork.aria": "Trabalho em segundo plano",
+  "chat.backgroundWork.count": "Em segundo plano: {count}",
+  "chat.backgroundImages.generating": "Gerando uma imagem",
   "sessions.sidebar.session.menu.share": "Compartilhar",
   "sessions.sidebar.session.menu.copied": "Copiado",
   "sessions.sidebar.session.menu.copyLink": "Copiar link",
@@ -823,6 +838,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.session.status.unread": "Atualizações não lidas",
   "sessions.sidebar.session.status.backgroundSubagent": "Subagente em execução em segundo plano",
   "sessions.sidebar.session.status.backgroundCommand": "Comando em execução em segundo plano",
+  "sessions.sidebar.session.status.backgroundImage": "Imagem sendo gerada em segundo plano",
   'sessions.sidebar.session.status.waitingOnPullRequest': 'Aguardando verificações ou uma revisão',
   "sessions.sidebar.session.status.pinned": "Sessão fixada",
   "sessions.sidebar.session.status.movingToWorktree": "Movendo a sessão para um novo worktree",
@@ -1251,6 +1267,9 @@ export const dict: Record<I18nKey, string> = {
   "magicPrompts.toast.loadFailed": "Não foi possível carregar os prompts mágicos. Nada foi enviado.",
   "gitView.empty.notGitRepository": "Este diretório não é um repositório Git",
   "gitView.empty.notGitRepositoryDescription": "Inicialize Git neste diretório ou abra um repositório.",
+  "gitView.empty.repositoryUnreadable": "O Git não conseguiu ler esta pasta",
+  "gitView.empty.repositoryUnreadableDescription": "Isto é o que o Git informou. Corrija e tente novamente.",
+  "gitView.empty.repositoryUnreadableRetry": "Tentar novamente",
   "gitView.empty.selectSessionOrDirectory": "Selecione uma sessão ou diretório para ver o status do Git",
   "gitView.empty.worktreeFeaturesUnavailable": "Os recursos de worktree não estão disponíveis neste modo de workspace.",
   "gitView.empty.worktreeSetupDescription": "Finalizando a configuração de worktree e preparando o status do repositório.",
@@ -1656,6 +1675,13 @@ export const dict: Record<I18nKey, string> = {
   "sidebarFilesTree.toast.uploaded": "Arquivos enviados",
   "sidebarFilesTree.toast.uploadedWithoutConflicts": "Os arquivos sem conflitos foram enviados",
   "sidebarFilesTree.toast.uploadFailed": "Não foi possível enviar alguns arquivos",
+  "sidebarFilesTree.toast.uploadFailedTooLarge": "{name} é maior que o limite de upload de {limit}",
+  "sidebarFilesTree.toast.uploadFailedPermission": "Não foi possível salvar {name}, a pasta não permite gravação",
+  "sidebarFilesTree.toast.uploadFailedOutsideWorkspace": "Não foi possível salvar {name}, a pasta está fora do projeto aberto",
+  "sidebarFilesTree.toast.uploadFailedFolderMissing": "Não foi possível salvar {name}, a pasta não existe mais",
+  "sidebarFilesTree.toast.uploadFailedUnknown": "Não foi possível enviar {name}",
+  "sidebarFilesTree.toast.uploadFailedAndMoreSingle": "e mais {count} arquivo falhou",
+  "sidebarFilesTree.toast.uploadFailedAndMorePlural": "e mais {count} arquivos falharam",
   "sidebarFilesTree.drop.target": "Enviar para {path}",
   "sidebarFilesTree.drop.uploading": "Enviando arquivos para {path}",
   "sidebarFilesTree.drop.moveTarget": "Mover para {path}",
@@ -1796,6 +1822,7 @@ export const dict: Record<I18nKey, string> = {
   "contextSidebar.empty.openSession": "Abrir uma sessão para inspecionar o contexto.",
   "contextSidebar.section.context": "Contexto",
   "contextSidebar.section.lastAssistantMessage": "Última mensagem do assistente",
+  "contextSidebar.section.sessionTotals": "Totais da sessão",
   "contextSidebar.section.rawMessages": "Mensagens brutas",
   "contextSidebar.context.percentUsed": "{percent}% usado",
   "contextSidebar.breakdown.user": "Usuário",
@@ -1899,14 +1926,11 @@ export const dict: Record<I18nKey, string> = {
   "diffView.actions.expandAll": "Expandir tudo",
   "diffView.actions.collapseAll": "Recolher tudo",
   "diffView.actions.hideWhitespace": "Ocultar alterações de espaços em branco",
-  "diffView.whitespace.hidden": "Alterações de espaços em branco ocultas",
   "diffView.layout.sideBySide": "Visualização lado a lado",
   "diffView.actions.wrapLines": "Quebra de linha",
   "diffView.actions.moreActions": "Mais ações",
-  "diffView.whitespace.shown": "Alterações de espaços em branco visíveis",
   "diffView.actions.openFileInEditorAtChange": "Abrir este arquivo no editor nesta alteração",
   "diffView.actions.openFileAtFirstChangedLine": "Abrir este arquivo na primeira linha alterada",
-  'diffView.actions.review': 'Revisar',
   'diffView.actions.reviewAria': 'Revisar alterações',
   'diffView.reviewDialog.title': 'Revisar alterações',
   'diffView.reviewDialog.description': 'Inicia uma sessão de revisão separada para as alterações atuais.',
@@ -2058,6 +2082,7 @@ export const dict: Record<I18nKey, string> = {
   "inlineComment.actions.editComment": "Editar comentário",
   "inlineComment.actions.deleteComment": "Excluir comentário",
   "inlineComment.toast.selectSessionToSave": "Selecione uma sessão para salvar o comentário",
+  "inlineComment.toast.noRoom": "Não foi possível salvar o comentário: os comentários não enviados ocuparam todo o espaço disponível. Envie ou exclua alguns, nesta sessão ou em outra, e tente novamente.",
   "header.services.openWithCurrent": "Abrir instância, uso e MCP (atual: {current})",
   "header.services.open": "Abrir serviços, uso e MCP",
   "header.services.title": "Serviços",
@@ -2664,6 +2689,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.chatInput.largeTextPaste.inline": "Colar no corpo",
   "chat.chatInput.toast.addedFileMentions": "Foram adicionadas {count} menção(es) de arquivo",
   "chat.chatInput.toast.attachFileFailed": "Não foi possível anexar o arquivo",
+  "chat.chatInput.mentionChip.editHint": "Clique duas vezes para editar como texto",
   "chat.chatInput.toast.attachNamedFailed": "Não foi possível anexar {name}",
   "chat.chatInput.toast.unsupportedAttachmentModalities": "{model} não oferece suporte à entrada de {modalities} exigida por {files}. Você ainda pode enviar a mensagem, mas esses anexos podem ser ignorados.",
   "chat.chatInput.toast.imagesSaving": "Salvando {files}…",
@@ -3731,6 +3757,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.toast.branchCreatedLocally': 'Branch created locally, but failed to set upstream.',
   'gitView.toast.pushedToUpstream': 'Pushed to {name}',
   'gitView.toast.pulledFromRemote': 'Alterações trazidas de {name}',
+  'gitView.toast.remoteUrlUserinfo': 'Remova o nome antes de @ da URL remota',
   'chat.formCard.inputNeeded': 'Resposta necessária',
   'chat.formCard.fromSubagent': 'de um subagente',
   'chat.formCard.required': 'Obrigatório',

@@ -16,6 +16,8 @@ import { htmlRenderI18n } from './html-render.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n';
+import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { usageStatsI18n } from './usage-stats.i18n';
@@ -25,6 +27,9 @@ import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { usageToolI18n } from './usage-tool.i18n';
+import { openchamberToolOutputI18n } from './openchamber-tool-output.i18n';
+import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
 import { snippetsI18n } from './snippets.i18n';
@@ -191,6 +196,8 @@ export const dict: Record<I18nKey, string> = {
   ...documentToolbarI18n.ja,
   ...uiBlocksI18n.ja,
   ...updateDialogCanaryI18n.ja,
+  ...aboutReleaseNotesI18n.ja,
+  ...updateCheckErrorsI18n.ja,
   ...secretRequestI18n.ja,
   ...sessionNoticesI18n.ja,
   ...usageStatsI18n.ja,
@@ -200,6 +207,9 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n.ja,
   ...consoleBudgetsI18n.ja,
   ...imageToolI18n.ja,
+  ...usageToolI18n.ja,
+  ...openchamberToolOutputI18n.ja,
+  ...opencodeToolOutputI18n.ja,
   ...agentStatusI18n.ja,
   ...snippetsI18n.ja,
   ...sidebarWorkI18n.ja,
@@ -309,7 +319,6 @@ export const dict: Record<I18nKey, string> = {
   'mobile.nav.changes': '変更',
   'mobile.nav.settings': '設定',
   'mobile.menu.instances': 'インスタンス',
-  'mobile.connect.welcome.title': 'OpenChamber に接続',
   'mobile.connect.welcome.description': 'サーバー URL を追加するか、ペアリング QR コードをスキャンしてモバイルアプリを使い始めましょう。',
   'mobile.connect.url.label': 'サーバー URL',
   'mobile.connect.url.placeholder': 'http://192.168.1.74:2606',
@@ -330,8 +339,13 @@ export const dict: Record<I18nKey, string> = {
   'mobile.connect.password.placeholder': 'OpenChamber のパスワード',
   'mobile.connect.unlockButton': 'ロックを解除して接続',
   'mobile.connect.cancelPassword': '別のサーバーを使用',
-  'mobile.connect.saved.title': '保存された接続',
-  'mobile.connect.saved.empty': '保存された接続はまだありません。',
+  'mobile.connect.firstRun.title': 'エージェントを、どこからでも。',
+  'mobile.connect.firstRun.description': 'コンピューターで動作中の OpenChamber に接続します。',
+  'mobile.connect.firstRun.scanHint': '「デバイスを追加」から',
+  'mobile.connect.firstRun.addressHint': 'URL とトークン',
+  'mobile.connect.lastConnected': '前回の接続先',
+  'mobile.connect.saved.other': 'その他',
+  'mobile.instances.actionsAria': '{label} の操作',
   'mobile.connect.relay.badge': 'OpenChamber Relay 経由',
   'mobile.connect.error.urlRequired': 'サーバー URL を入力してください。',
   'mobile.connect.splash.connectingTo': 'デバイスに接続中:',
@@ -361,9 +375,7 @@ export const dict: Record<I18nKey, string> = {
   'mobile.instances.cancelEdit': 'キャンセル',
   'mobile.instances.edit': '編集',
   'mobile.instances.delete': '削除',
-  'mobile.instances.deleteAria': '{label} を削除',
   'mobile.instances.confirmDeleteAria': '{label} の削除を確定',
-  'mobile.instances.cancelDeleteAria': '{label} を残す',
   'mobile.surface.closeAria': '閉じる',
   'mobile.header.openWorkspaceAria': 'ワークスペースパネルを開く',
   'mobile.header.openWorkspaceWithChangesAria': 'ワークスペースパネルを開く、未コミットの変更あり',
@@ -780,6 +792,9 @@ export const dict: Record<I18nKey, string> = {
   'chat.backgroundShells.stopAll': 'すべて停止',
   'chat.backgroundShells.stopAria': '{command} を停止',
   'chat.backgroundShells.elapsed': '{duration} 実行中',
+  'chat.backgroundWork.aria': 'バックグラウンドの作業',
+  'chat.backgroundWork.count': 'バックグラウンド: {count}',
+  'chat.backgroundImages.generating': '画像を生成中',
   'sessions.sidebar.session.menu.share': '共有',
   'sessions.sidebar.session.menu.copied': 'コピーしました',
   'sessions.sidebar.session.menu.copyLink': 'リンクをコピー',
@@ -819,6 +834,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.session.status.unread': '未読の更新',
   'sessions.sidebar.session.status.backgroundSubagent': 'サブエージェントがバックグラウンドで実行中',
   'sessions.sidebar.session.status.backgroundCommand': 'コマンドがバックグラウンドで実行中',
+  'sessions.sidebar.session.status.backgroundImage': 'バックグラウンドで画像を生成中',
   'sessions.sidebar.session.status.waitingOnPullRequest': 'チェックまたはレビューを待機中',
   'sessions.sidebar.session.status.pinned': 'ピン留めされたセッション',
   'sessions.sidebar.session.status.movingToWorktree': 'セッションを新しいworktreeへ移動中',
@@ -1253,6 +1269,9 @@ export const dict: Record<I18nKey, string> = {
   'magicPrompts.toast.loadFailed': 'マジックプロンプトを読み込めませんでした。何も送信されていません。',
   'gitView.empty.notGitRepository': 'このディレクトリはGitリポジトリではありません',
   'gitView.empty.notGitRepositoryDescription': 'このディレクトリでGitを初期化するか、リポジトリを開いてください。',
+  'gitView.empty.repositoryUnreadable': 'Git がこのフォルダーを読み取れませんでした',
+  'gitView.empty.repositoryUnreadableDescription': 'Git からのメッセージは次のとおりです。問題を解決してから再試行してください。',
+  'gitView.empty.repositoryUnreadableRetry': '再試行',
   'gitView.empty.selectSessionOrDirectory': 'セッションまたはディレクトリを選択してGitステータスを表示',
   'gitView.empty.worktreeFeaturesUnavailable': 'このワークスペースモードではワークツリー機能は利用できません。',
   'gitView.empty.worktreeSetupDescription': 'ワークツリーのセットアップを完了し、リポジトリ状態を準備中。',
@@ -1352,6 +1371,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.toast.enterCommitMessage': 'コミットメッセージを入力してください',
   'gitView.toast.fetchedFromRemote': '{name}からフェッチしました',
   'gitView.toast.pulledFromRemote': '{name}からプルしました',
+  'gitView.toast.remoteUrlUserinfo': 'リモートURLから@の前の名前を削除してください',
   'gitView.toast.generateCommitMessageFailed': 'コミットメッセージの生成に失敗しました',
   'gitView.toast.mergeAborted': 'マージを中止しました',
   'gitView.toast.mergeCompleted': 'マージが完了しました',
@@ -1695,6 +1715,13 @@ export const dict: Record<I18nKey, string> = {
   'sidebarFilesTree.toast.uploaded': 'ファイルをアップロードしました',
   'sidebarFilesTree.toast.uploadedWithoutConflicts': '競合のないファイルをアップロードしました',
   'sidebarFilesTree.toast.uploadFailed': '一部のファイルをアップロードできませんでした',
+  'sidebarFilesTree.toast.uploadFailedTooLarge': '{name} は {limit} のアップロード上限を超えています',
+  'sidebarFilesTree.toast.uploadFailedPermission': '{name} を保存できませんでした。保存先のフォルダーに書き込み権限がありません',
+  'sidebarFilesTree.toast.uploadFailedOutsideWorkspace': '{name} を保存できませんでした。保存先のフォルダーは開いているプロジェクトの外にあります',
+  'sidebarFilesTree.toast.uploadFailedFolderMissing': '{name} を保存できませんでした。保存先のフォルダーはもう存在しません',
+  'sidebarFilesTree.toast.uploadFailedUnknown': '{name} をアップロードできませんでした',
+  'sidebarFilesTree.toast.uploadFailedAndMoreSingle': 'ほかに {count} 件失敗しました',
+  'sidebarFilesTree.toast.uploadFailedAndMorePlural': 'ほかに {count} 件失敗しました',
   'sidebarFilesTree.drop.target': '{path} にアップロード',
   'sidebarFilesTree.drop.uploading': '{path} にファイルをアップロードしています',
   'sidebarFilesTree.drop.moveTarget': '{path}に移動',
@@ -1835,6 +1862,7 @@ export const dict: Record<I18nKey, string> = {
   'contextSidebar.empty.openSession': 'セッションを開いてコンテキストを確認します。',
   'contextSidebar.section.context': 'コンテキスト',
   'contextSidebar.section.lastAssistantMessage': '最後のアシスタントメッセージ',
+  'contextSidebar.section.sessionTotals': 'セッション合計',
   'contextSidebar.section.rawMessages': '生メッセージ',
   'contextSidebar.context.percentUsed': '{percent}%使用',
   'contextSidebar.breakdown.user': 'ユーザー',
@@ -1938,14 +1966,11 @@ export const dict: Record<I18nKey, string> = {
   'diffView.actions.expandAll': 'すべて展開',
   'diffView.actions.collapseAll': 'すべて折りたたむ',
   'diffView.actions.hideWhitespace': '空白の変更を非表示',
-  'diffView.whitespace.hidden': '空白の変更を非表示中',
   'diffView.layout.sideBySide': '左右に並べた表示',
   'diffView.actions.wrapLines': '行の折り返し',
   'diffView.actions.moreActions': 'その他の操作',
-  'diffView.whitespace.shown': '空白の変更を表示中',
   'diffView.actions.openFileInEditorAtChange': '変更箇所でファイルをエディターで開く',
   'diffView.actions.openFileAtFirstChangedLine': '最初の変更行でファイルを開く',
-  'diffView.actions.review': 'レビュー',
   'diffView.actions.reviewAria': '変更をレビュー',
   'diffView.reviewDialog.title': '変更をレビュー',
   'diffView.reviewDialog.description': '現在の変更に対して別のレビューセッションを開始します。',
@@ -2085,6 +2110,7 @@ export const dict: Record<I18nKey, string> = {
   'inlineComment.actions.editComment': 'コメントを編集',
   'inlineComment.actions.deleteComment': 'コメントを削除',
   'inlineComment.toast.selectSessionToSave': 'コメントを保存するセッションを選択してください',
+  'inlineComment.toast.noRoom': 'コメントを保存できませんでした。未送信のコメントが使用可能な容量を使い切っています。このセッションまたは別のセッションでいくつか送信または削除してから、もう一度お試しください。',
   'header.services.openWithCurrent': 'インスタンス、使用量、MCPを開く（現在: {current}）',
   'header.services.open': 'サービス、使用量、MCPを開く',
   'header.services.title': 'サービス',
@@ -2706,6 +2732,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.commit.aiHighlights.insertAria': '挿入のariaラベル',
   'gitView.commit.aiHighlights.insertTooltip': '挿入のツールチップ',
   'gitView.commit.commitAria': 'コミットのariaラベル',
+  'chat.chatInput.mentionChip.editHint': 'ダブルクリックしてテキストとして編集',
   'chat.chatInput.toast.attachNamedFailed': '{name}の添付に失敗しました',
   'chat.chatInput.toast.unsupportedAttachmentModalities': '{model} は {files} に必要な {modalities} 入力をサポートしていません。メッセージは送信できますが、これらの添付ファイルは無視される可能性があります。',
   'chat.chatInput.toast.imagesSaving': '{files} を保存中…',

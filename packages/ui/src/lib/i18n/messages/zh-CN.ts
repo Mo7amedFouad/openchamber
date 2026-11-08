@@ -16,6 +16,8 @@ import { htmlRenderI18n } from './html-render.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n';
+import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { usageStatsI18n } from './usage-stats.i18n';
@@ -25,6 +27,9 @@ import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { usageToolI18n } from './usage-tool.i18n';
+import { openchamberToolOutputI18n } from './openchamber-tool-output.i18n';
+import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
 import { snippetsI18n } from './snippets.i18n';
@@ -191,6 +196,8 @@ export const dict: Record<I18nKey, string> = {
   ...documentToolbarI18n['zh-CN'],
   ...uiBlocksI18n['zh-CN'],
   ...updateDialogCanaryI18n['zh-CN'],
+  ...aboutReleaseNotesI18n['zh-CN'],
+  ...updateCheckErrorsI18n['zh-CN'],
   ...secretRequestI18n['zh-CN'],
   ...sessionNoticesI18n['zh-CN'],
   ...usageStatsI18n['zh-CN'],
@@ -200,6 +207,9 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n['zh-CN'],
   ...consoleBudgetsI18n['zh-CN'],
   ...imageToolI18n['zh-CN'],
+  ...usageToolI18n['zh-CN'],
+  ...openchamberToolOutputI18n['zh-CN'],
+  ...opencodeToolOutputI18n['zh-CN'],
   ...agentStatusI18n['zh-CN'],
   ...snippetsI18n['zh-CN'],
   ...sidebarWorkI18n['zh-CN'],
@@ -306,7 +316,6 @@ export const dict: Record<I18nKey, string> = {
   'layout.mainTab.terminal': '终端',
   'layout.mainTab.context': '上下文',
   'mobile.nav.aria': '移动导航',
-  'mobile.connect.welcome.title': '连接到 OpenChamber',
   'mobile.connect.welcome.description': '添加服务器 URL 或扫描配对二维码即可开始使用移动应用。',
   'mobile.connect.url.label': '服务器 URL',
   'mobile.connect.url.placeholder': 'http://192.168.1.74:2606',
@@ -331,8 +340,13 @@ export const dict: Record<I18nKey, string> = {
   'mobile.connect.scan.failed': '无法扫描该二维码。请重试或手动输入网址。',
   'mobile.connect.scan.invalid': '该二维码不是 OpenChamber 连接码。',
   'mobile.connect.scan.unsupported': '二维码扫描仅在已安装的移动应用中可用。',
-  'mobile.connect.saved.title': '已保存的连接',
-  'mobile.connect.saved.empty': '暂无已保存的连接。',
+  'mobile.connect.firstRun.title': '你的智能体，随时随地。',
+  'mobile.connect.firstRun.description': '连接到电脑上运行的 OpenChamber。',
+  'mobile.connect.firstRun.scanHint': '来自“添加设备”',
+  'mobile.connect.firstRun.addressHint': 'URL 和令牌',
+  'mobile.connect.lastConnected': '上次连接',
+  'mobile.connect.saved.other': '其他',
+  'mobile.instances.actionsAria': '{label} 的操作',
   'mobile.connect.relay.badge': '通过 OpenChamber Relay 连接',
   'mobile.connect.error.urlRequired': '请输入服务器 URL。',
   'mobile.connect.splash.connectingTo': '正在连接设备：',
@@ -346,9 +360,7 @@ export const dict: Record<I18nKey, string> = {
   'mobile.instances.editTitle': '编辑实例',
   'mobile.instances.edit': '编辑',
   'mobile.instances.delete': '删除',
-  'mobile.instances.deleteAria': '删除 {label}',
   'mobile.instances.confirmDeleteAria': '确认删除 {label}',
-  'mobile.instances.cancelDeleteAria': '保留 {label}',
   'mobile.instances.cancelEdit': '取消',
   'mobile.instances.label.label': '名称',
   'mobile.instances.label.placeholder': '可选显示名称',
@@ -780,6 +792,9 @@ export const dict: Record<I18nKey, string> = {
   'chat.backgroundShells.stopAll': '全部停止',
   'chat.backgroundShells.stopAria': '停止 {command}',
   'chat.backgroundShells.elapsed': '已运行 {duration}',
+  'chat.backgroundWork.aria': '后台工作',
+  'chat.backgroundWork.count': '后台：{count}',
+  'chat.backgroundImages.generating': '正在生成图片',
   'sessions.sidebar.session.menu.share': '分享',
   'sessions.sidebar.session.menu.copied': '已复制',
   'sessions.sidebar.session.menu.copyLink': '复制链接',
@@ -819,6 +834,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.session.status.unread': '有未读更新',
   'sessions.sidebar.session.status.backgroundSubagent': '子智能体正在后台运行',
   'sessions.sidebar.session.status.backgroundCommand': '命令正在后台运行',
+  'sessions.sidebar.session.status.backgroundImage': '图片正在后台生成',
   'sessions.sidebar.session.status.waitingOnPullRequest': '正在等待检查或审查',
   'sessions.sidebar.session.status.pinned': '已置顶会话',
   'sessions.sidebar.session.status.movingToWorktree': '正在将会话移至新工作树',
@@ -1257,6 +1273,9 @@ export const dict: Record<I18nKey, string> = {
   'magicPrompts.toast.loadFailed': '无法加载魔法提示词。未发送任何内容。',
   'gitView.empty.notGitRepository': '当前目录不是 Git 仓库',
   'gitView.empty.notGitRepositoryDescription': '请在此目录初始化 Git，或打开一个 Git 仓库。',
+  'gitView.empty.repositoryUnreadable': 'Git 无法读取此文件夹',
+  'gitView.empty.repositoryUnreadableDescription': '以下是 Git 的输出。解决问题后重试。',
+  'gitView.empty.repositoryUnreadableRetry': '重试',
   'gitView.empty.selectSessionOrDirectory': '请选择会话或目录以查看 Git 状态',
   'gitView.empty.worktreeFeaturesUnavailable': '当前工作区模式下，工作树功能不可用。',
   'gitView.empty.worktreeSetupDescription': '正在完成工作树设置并准备仓库状态。',
@@ -1356,6 +1375,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.toast.enterCommitMessage': '请输入提交信息',
   'gitView.toast.fetchedFromRemote': '已从 {name} 获取',
   'gitView.toast.pulledFromRemote': '已从 {name} 拉取',
+  'gitView.toast.remoteUrlUserinfo': '请删除远程 URL 中 @ 前面的名称',
   'gitView.toast.generateCommitMessageFailed': '生成提交信息失败',
   'gitView.toast.mergeAborted': '合并已中止',
   'gitView.toast.mergeCompleted': '合并完成',
@@ -1665,6 +1685,13 @@ export const dict: Record<I18nKey, string> = {
   'sidebarFilesTree.toast.uploaded': '文件已上传',
   'sidebarFilesTree.toast.uploadedWithoutConflicts': '无冲突的文件已上传',
   'sidebarFilesTree.toast.uploadFailed': '部分文件无法上传',
+  'sidebarFilesTree.toast.uploadFailedTooLarge': '{name} 超过了 {limit} 的上传上限',
+  'sidebarFilesTree.toast.uploadFailedPermission': '{name} 保存失败，目标文件夹不可写',
+  'sidebarFilesTree.toast.uploadFailedOutsideWorkspace': '{name} 保存失败，目标文件夹不在当前项目内',
+  'sidebarFilesTree.toast.uploadFailedFolderMissing': '{name} 保存失败，目标文件夹已不存在',
+  'sidebarFilesTree.toast.uploadFailedUnknown': '{name} 上传失败',
+  'sidebarFilesTree.toast.uploadFailedAndMoreSingle': '另有 {count} 个文件失败',
+  'sidebarFilesTree.toast.uploadFailedAndMorePlural': '另有 {count} 个文件失败',
   'sidebarFilesTree.drop.target': '上传到 {path}',
   'sidebarFilesTree.drop.uploading': '正在将文件上传到 {path}',
   'sidebarFilesTree.drop.moveTarget': '移动到 {path}',
@@ -1805,6 +1832,7 @@ export const dict: Record<I18nKey, string> = {
   'contextSidebar.empty.openSession': '请先打开会话以查看上下文。',
   'contextSidebar.section.context': '上下文',
   'contextSidebar.section.lastAssistantMessage': '最近一条助手消息',
+  'contextSidebar.section.sessionTotals': '会话总计',
   'contextSidebar.section.rawMessages': '原始消息',
   'contextSidebar.context.percentUsed': '已使用 {percent}%',
   'contextSidebar.breakdown.user': '用户',
@@ -1908,14 +1936,11 @@ export const dict: Record<I18nKey, string> = {
   'diffView.actions.expandAll': '全部展开',
   'diffView.actions.collapseAll': '全部折叠',
   'diffView.actions.hideWhitespace': '隐藏空白更改',
-  'diffView.whitespace.hidden': '已隐藏空白更改',
   'diffView.layout.sideBySide': '并排视图',
   'diffView.actions.wrapLines': '自动换行',
   'diffView.actions.moreActions': '更多操作',
-  'diffView.whitespace.shown': '正在显示空白更改',
   'diffView.actions.openFileInEditorAtChange': '在编辑器中打开此文件并定位变更',
   'diffView.actions.openFileAtFirstChangedLine': '在首个变更行打开此文件',
-  'diffView.actions.review': '审查',
   'diffView.actions.reviewAria': '审查改动',
   'diffView.reviewDialog.title': '审查改动',
   'diffView.reviewDialog.description': '为当前改动开启独立的审查会话。',
@@ -2055,6 +2080,7 @@ export const dict: Record<I18nKey, string> = {
   'inlineComment.actions.editComment': '编辑评论',
   'inlineComment.actions.deleteComment': '删除评论',
   'inlineComment.toast.selectSessionToSave': '请选择会话以保存评论',
+  'inlineComment.toast.noRoom': '无法保存评论：未发送的评论已占满可用空间。请在此会话或其他会话中发送或删除部分评论，然后重试。',
   'header.services.openWithCurrent': '打开实例、用量和 MCP（当前：{current}）',
   'header.services.open': '打开服务、用量和 MCP',
   'header.services.title': '服务',
@@ -2673,6 +2699,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.largeTextPaste.inline': '直接粘贴',
   'chat.chatInput.toast.addedFileMentions': '已添加 {count} 个文件提及',
   'chat.chatInput.toast.attachFileFailed': '附加文件失败',
+  'chat.chatInput.mentionChip.editHint': '双击以文本形式编辑',
   'chat.chatInput.toast.attachNamedFailed': '附加 {name} 失败',
   'chat.chatInput.toast.unsupportedAttachmentModalities': '{model} 不支持 {files} 所需的 {modalities} 输入。你仍可发送消息，但这些附件可能会被忽略。',
   'chat.chatInput.toast.imagesSaving': '正在保存 {files}…',
