@@ -31,7 +31,7 @@ type AccountSnapshot = {
   connected: boolean;
   ids: string;
   currentId: string;
-  currentAuthorizedAt: number;
+  signInTimes: string;
 };
 
 function snapshotAccounts(status: TrackerAuthStatus | null): AccountSnapshot {
@@ -41,24 +41,18 @@ function snapshotAccounts(status: TrackerAuthStatus | null): AccountSnapshot {
     connected: Boolean(status?.connected),
     ids: accounts.map((entry) => entry.id).slice().sort().join(','),
     currentId: current?.id || (status?.connected ? status.account?.id : '') || '',
-    currentAuthorizedAt: current?.authorizedAt ?? 0,
+    signInTimes: accounts.map((entry) => `${entry.id}:${entry.authorizedAt ?? 0}`).sort().join(','),
   };
 }
 
-/**
- * The browser sign-in finished when the tracker now reports a connection it
- * did not have: the first account, another account, or the current one
- * authorized again.
- */
 function authorizationCompleted(previous: AccountSnapshot, next: AccountSnapshot): boolean {
   if (!next.connected) return false;
   if (!previous.connected) return true;
   return next.ids !== previous.ids
     || next.currentId !== previous.currentId
-    || next.currentAuthorizedAt !== previous.currentAuthorizedAt;
+    || next.signInTimes !== previous.signInTimes;
 }
 
-/** The origin of a server address typed so far, or null while it is not one yet. */
 const typedOrigin = (value: string): string | null => {
   try {
     const url = new URL(value.trim());
@@ -68,29 +62,13 @@ const typedOrigin = (value: string): string | null => {
   }
 };
 
-/** An extension's tracker: its catalog row, for the icon and the name, and the public slice of its contribution. */
 export type TrackerSettingsExtension = { guest: InstalledGuest; tracker: PublicTracker };
 
 type TrackerSettingsProps = {
   descriptor: TrackerDescriptor;
-  /** Present for an extension tracker, drawn under Extension accounts; absent for a built-in one. */
   extension?: TrackerSettingsExtension;
 };
 
-/**
- * One tracker on Settings → Integrations, drawn from the descriptor the server
- * serves: connect through the browser and wait for the account to appear,
- * disconnect, and switch between accounts where the tracker keeps several
- * (`multipleAccounts`). Project mapping and session comments show where the
- * tracker's capabilities offer them.
- *
- * An extension tracker (`extension` given) is the same card with the ways in
- * its manifest declares: a pasted token (with a username for `basic`), the
- * browser sign-in once the user saved the OAuth client it registered, and the
- * server address first when the accounts live on a server the user names.
- * Everything the card learns about accounts comes back through the status;
- * no token or client secret ever returns from the server.
- */
 export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, extension }) => {
   const { t } = useI18n();
   const trackers = getRegisteredRuntimeAPIs()?.trackers;
@@ -115,11 +93,11 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
   const [clientId, setClientId] = React.useState('');
   const [clientSecret, setClientSecret] = React.useState('');
   const [copied, setCopied] = React.useState(false);
-  // An extension tracker that takes both ways in shows one form at a time; browser sign-in first, as the descriptor orders them.
   const [method, setMethod] = React.useState<'oauth' | 'token'>(descriptor.authMethods.includes('oauth') ? 'oauth' : 'token');
-  // Another account's form opens on Add account; while one is connected the card stays quiet.
   const [adding, setAdding] = React.useState(false);
+  const [reconnectFor, setReconnectFor] = React.useState<string | null>(null);
   const pollTimerRef = React.useRef<number | null>(null);
+  const attemptRef = React.useRef<string | null>(null);
 
   const stopWaiting = React.useCallback(() => {
     if (pollTimerRef.current != null) {
@@ -129,22 +107,39 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
     setIsWaiting(false);
   }, []);
 
-  React.useEffect(() => {
-    if (trackers && !hasChecked) void refreshTrackerStatus(trackers, providerId);
-  }, [hasChecked, providerId, refreshTrackerStatus, trackers]);
+  const cancelSignIn = React.useCallback(() => {
+    stopWaiting();
+    setAdding(false);
+    setReconnectFor(null);
+    const attempt = attemptRef.current;
+    attemptRef.current = null;
+    if (attempt && trackers) void trackers.authCancel(providerId, attempt).catch(() => undefined);
+  }, [providerId, stopWaiting, trackers]);
 
-  // Only leaving the card ends a browser sign-in wait. Tied to the effect above,
-  // the wait also ended when a poll's answer first set `hasChecked` (the
-  // opening status read had failed), and the card never saw the sign-in land.
+  const signsInThroughService = Boolean(extension?.tracker.login);
+  const needsRead = signsInThroughService || !hasChecked;
+
+  React.useEffect(() => {
+    if (trackers && needsRead) void refreshTrackerStatus(trackers, providerId, signsInThroughService ? { force: true } : undefined);
+  }, [needsRead, providerId, refreshTrackerStatus, signsInThroughService, trackers]);
+
   React.useEffect(() => stopWaiting, [stopWaiting]);
 
   const connect = status?.connect;
   const takesToken = Boolean(extension) && descriptor.authMethods.includes('token');
   const takesOauth = descriptor.authMethods.includes('oauth');
-  // The server an extension tracker's accounts live on: fixed by the manifest,
-  // the one connected, or the one typed before the first account.
-  const needsInstance = Boolean(extension) && connect?.instances.kind === 'user' && !connect.instance;
-  const instanceOrigin = connect?.instance ?? (needsInstance ? typedOrigin(instance) : null);
+  const bothMethods = takesOauth && takesToken;
+  const formMethod: 'oauth' | 'token' = !takesToken ? 'oauth' : !takesOauth ? 'token' : method;
+  const savedClientSite = connect?.clients?.[0] ?? null;
+  const reconnectSite = reconnectFor !== null ? (status?.accounts ?? []).find((entry) => entry.id === reconnectFor)?.instance ?? null : null;
+  const needsInstance = Boolean(extension) && connect?.instances.kind === 'user' && reconnectFor === null
+    && (!connect.instance
+      || (formMethod === 'oauth' && !status?.connected && savedClientSite !== null)
+      || (capabilities.multipleAccounts && adding && formMethod !== 'oauth'));
+  const instanceOrigin = reconnectSite ?? (needsInstance ? typedOrigin(instance) : connect?.instance ?? null);
+  const needsClient = formMethod === 'oauth' && (reconnectSite
+    ? savedClientSite !== reconnectSite
+    : !connect?.hasClient || (needsInstance && instanceOrigin !== null && instanceOrigin !== savedClientSite));
   const tokenFormat = extension?.tracker.token;
   const needsUsername = takesToken && tokenFormat?.username === true;
   const createTokenUrl = tokenFormat?.createPath && instanceOrigin ? `${instanceOrigin}${tokenFormat.createPath}` : null;
@@ -156,16 +151,17 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
       case 'USERNAME_REQUIRED': return t('settings.integrations.tracker.toast.usernameRequired');
       case 'USERNAME_INVALID': return t('settings.integrations.tracker.toast.usernameInvalid', { provider });
       case 'INSTANCE_REQUIRED': return t('settings.integrations.tracker.toast.instanceRequired');
+      case 'INSTANCE_INVALID': return t('settings.integrations.tracker.toast.instanceInvalid');
       case 'INSTANCE_MISMATCH': return t('settings.integrations.tracker.toast.instanceMismatch');
       case 'UNSUPPORTED_INSTANCE': return result.message || t('settings.integrations.tracker.toast.unsupportedInstance', { provider });
       case 'CLIENT_MISSING': return t('settings.integrations.tracker.toast.clientRequired');
       case 'TRACKER_UNAVAILABLE': return t('settings.integrations.tracker.toast.unavailable', { provider });
       case 'CONNECT_SUPERSEDED': return t('settings.integrations.tracker.toast.superseded');
+      case 'ACCOUNT_MISMATCH': return t('settings.integrations.tracker.toast.accountMismatch', { provider });
       default: return result.message || t('settings.integrations.tracker.toast.connectFailed', { provider });
     }
   }, [provider, t]);
 
-  /** The instance the connect routes take: only while the card asks for one. */
   const instanceInput = needsInstance ? instance.trim() || undefined : undefined;
 
   const startConnect = React.useCallback(async () => {
@@ -179,15 +175,14 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
           toast.error(t('settings.integrations.tracker.toast.instanceRequired'));
           return;
         }
-        // The client the user registered goes first; an empty id keeps the saved one.
         const nextClientId = clientId.trim();
-        if (nextClientId || !connect?.hasClient) {
+        if (nextClientId || needsClient) {
           if (!nextClientId) {
             toast.error(t('settings.integrations.tracker.toast.clientRequired'));
             return;
           }
           reportSettingsSaveState('saving');
-          const saved = await trackers.authSaveOAuthClient(providerId, { instance: instanceInput, clientId: nextClientId, clientSecret: clientSecret.trim() || undefined });
+          const saved = await trackers.authSaveOAuthClient(providerId, { instance: instanceInput ?? reconnectSite ?? undefined, clientId: nextClientId, clientSecret: clientSecret.trim() || undefined });
           if (!saved.ok) {
             reportSettingsSaveState('error');
             toast.error(failureText(saved));
@@ -197,7 +192,8 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
           setClientSecret('');
         }
       }
-      const payload = await trackers.authStart(providerId, isDesktopShell() ? 'desktop' : 'web', { instance: instanceInput });
+      const payload = await trackers.authStart(providerId, isDesktopShell() ? 'desktop' : 'web', { instance: instanceInput, accountId: reconnectFor ?? undefined });
+      attemptRef.current = payload.attempt ?? null;
       setIsWaiting(true);
       setOpen(true);
       void openExternalUrl(payload.authorizationUrl);
@@ -213,21 +209,22 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
           const next = await refreshTrackerStatus(trackers, providerId, { force: true });
           if (authorizationCompleted(previous, snapshotAccounts(next))) {
             stopWaiting();
+            attemptRef.current = null;
             setClientId('');
             setAdding(false);
+            setReconnectFor(null);
             toast.success(t(copy.toastConnected, { provider }));
             void focusDesktopWindow();
           }
         })();
       }, AUTHORIZATION_POLL_MS);
     } catch (error) {
-      // An extension tracker refuses a start with its own reason (a full tracker, another server): show it.
       toast.error(t(copy.toastStartConnectFailed, { provider }), extension && error instanceof Error && error.message ? { description: error.message } : undefined);
       stopWaiting();
     } finally {
       setIsBusy(false);
     }
-  }, [clientId, clientSecret, connect?.hasClient, copy, extension, failureText, instance, instanceInput, needsInstance, provider, providerId, refreshTrackerStatus, stopWaiting, t, trackers]);
+  }, [clientId, clientSecret, needsClient, copy, extension, failureText, instance, instanceInput, needsInstance, provider, providerId, reconnectFor, reconnectSite, refreshTrackerStatus, stopWaiting, t, trackers]);
 
   const connectToken = React.useCallback(async () => {
     if (!trackers) return;
@@ -250,23 +247,24 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
       const input: TrackerConnectTokenInput = { token: nextToken };
       if (needsUsername) input.username = username.trim();
       if (needsInstance) input.instance = instance.trim();
+      if (reconnectFor) input.accountId = reconnectFor;
       const result = await trackers.authConnectToken(providerId, input);
       if (!result.ok) {
         reportSettingsSaveState('error');
         toast.error(failureText(result));
         return;
       }
-      // The server took the token: it leaves the field.
       setToken('');
       setUsername('');
       setAdding(false);
+      setReconnectFor(null);
       reportSettingsSaveState('saved');
       await refreshTrackerStatus(trackers, providerId, { force: true });
       toast.success(t(copy.toastConnected, { provider }));
     } finally {
       setIsBusy(false);
     }
-  }, [copy, failureText, instance, needsInstance, needsUsername, provider, providerId, refreshTrackerStatus, t, token, trackers, username]);
+  }, [copy, failureText, instance, needsInstance, needsUsername, provider, providerId, reconnectFor, refreshTrackerStatus, t, token, trackers, username]);
 
   const activateAccount = React.useCallback(async (accountId: string) => {
     if (!trackers || !accountId) return;
@@ -287,6 +285,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
     try {
       stopWaiting();
       await trackers.authDisconnect(providerId);
+      setReconnectFor(null);
       toast.success(t(copy.toastDisconnected, { provider }));
       await refreshTrackerStatus(trackers, providerId, { force: true });
     } catch {
@@ -308,23 +307,29 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
   if (!trackers) return null;
 
   const icon = trackerPresentation(providerId).icon;
-  // Browser sign-in is the one method a built-in draws; one that only takes
-  // another asks for an update instead of showing a dead Connect. An extension
-  // tracker draws every method its manifest declares.
   const canConnect = takesOauth || takesToken;
   const connected = Boolean(status?.connected);
   const account = status?.connected ? status.account ?? null : null;
   const user = account?.user;
-  // Disconnected with stored accounts: every one of them was written off (the server refused its credential).
   const storedAccounts = status?.accounts ?? [];
-  const needsAttention = account?.status === 'invalid' || (!connected && storedAccounts.some((entry) => entry.status === 'invalid'));
+  const removable = (connected && account?.method !== 'service') || storedAccounts.some((entry) => entry.method !== 'service');
+  const serviceLogin = extension?.tracker.login ?? null;
+  const serviceNote = !serviceLogin || connected
+    ? null
+    : status?.error
+      ? <p dir="auto" className="typography-meta text-[var(--status-error)]">{status.error}</p>
+      : hasChecked && storedAccounts.length === 0
+        ? <p className="typography-meta text-muted-foreground">{serviceLogin.hint}</p>
+        : null;
+  const writtenOff = !connected ? storedAccounts.find((entry) => entry.status === 'invalid' || entry.health) ?? null : null;
+  const attentionHealth = account?.health ?? writtenOff?.health ?? null;
+  const invalidAccount = account?.status === 'invalid' || (!connected && storedAccounts.some((entry) => entry.status === 'invalid'));
+  const needsAttention = invalidAccount || Boolean(attentionHealth);
   const otherAccounts = capabilities.multipleAccounts && status?.connected
     ? (status.accounts ?? []).filter((entry) => !entry.current)
     : [];
   const displayName = user?.name?.trim() || t(copy.unknownUser);
-  // A built-in's account name is the workspace; an extension's is the person again, so it shows once.
   const workspaceName = account?.name?.trim() && account.name.trim() !== displayName ? account.name.trim() : null;
-  const writtenOff = !connected ? storedAccounts.find((entry) => entry.status === 'invalid') ?? null : null;
   const statusLabel = isWaiting
     ? t(copy.waiting)
     : isLoading && !hasChecked
@@ -336,11 +341,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
           : t(copy.notConnected);
   const expanded = isWaiting || open;
   const settingsItem = `integrations.${providerId}`;
-  // An extension tracker's forms: always while nobody is connected, and for
-  // another account once the user asks for one (a tracker with several).
-  const showForms = Boolean(extension) && (!connected || (capabilities.multipleAccounts && adding));
-  const bothMethods = takesOauth && takesToken;
-  const formMethod: 'oauth' | 'token' = !takesToken ? 'oauth' : !takesOauth ? 'token' : method;
+  const showForms = Boolean(extension) && (!connected || (capabilities.multipleAccounts && adding) || reconnectFor !== null);
   const fieldClass = 'h-8 min-w-0 flex-1 rounded-md px-3';
 
   const connectForms = showForms ? (
@@ -369,7 +370,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
           />
         </SettingsStackedField>
       ) : null}
-      {formMethod === 'oauth' && !connect?.hasClient ? (
+      {formMethod === 'oauth' && needsClient ? (
         <>
           <SettingsStackedField label={t('settings.integrations.tracker.field.clientId')} controlClassName="w-full max-w-none">
             <Input value={clientId} onChange={(event) => setClientId(event.target.value)} autoComplete="off" spellCheck={false} className={fieldClass} disabled={isBusy || isWaiting} />
@@ -425,13 +426,28 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
     </div>
   ) : null;
 
-  /** Add account: a built-in, or an extension whose only step left is the browser, signs in at once; otherwise the form opens. */
   const addAccount = () => {
-    if (!extension || (formMethod === 'oauth' && !bothMethods && connect?.hasClient && !needsInstance)) {
+    const picksSite = capabilities.multipleAccounts && connect?.instances.kind === 'user';
+    if (!extension || (!picksSite && formMethod === 'oauth' && !bothMethods && connect?.hasClient && !needsInstance)) {
       void startConnect();
       return;
     }
+    setInstance(connect?.instance ?? '');
     setAdding(true);
+  };
+
+  const reconnect = (accountId?: string) => {
+    if (!extension) {
+      void startConnect();
+      return;
+    }
+    const target = accountId ?? account?.id ?? writtenOff?.id ?? '';
+    const stored = storedAccounts.find((entry) => entry.id === target);
+    setReconnectFor(target);
+    setAdding(false);
+    if (bothMethods) setMethod(stored?.method === 'token' ? 'token' : 'oauth');
+    else if (takesToken) setMethod('token');
+    if (needsUsername) setUsername(stored?.login ?? '');
   };
 
   const connectButtons = (
@@ -467,12 +483,11 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
         </Button>
       ) : null}
       {connected && showForms ? (
-        <Button type="button" size="sm" variant="ghost" onClick={() => { stopWaiting(); setAdding(false); }} disabled={isBusy}>
+        <Button type="button" size="sm" variant="ghost" onClick={cancelSignIn} disabled={isBusy}>
           {t('settings.common.actions.cancel')}
         </Button>
       ) : null}
-      {connected || storedAccounts.length > 0 ? (
-        // Disconnect also removes a written-off account, which frees the server for another one.
+      {removable ? (
         <Button type="button" size="sm" variant="destructive" onClick={() => void disconnect()} disabled={isBusy}>
           {t(copy.disconnect)}
         </Button>
@@ -523,13 +538,22 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
           <p className="text-xs text-muted-foreground">{t(copy.flowDescription, { provider })}</p>
         ) : null}
         {needsAttention ? (
-          // A written-off account is a problem the user fixes here: it stays visible, with the server it was on.
           <div className="space-y-0.5">
             {writtenOff?.name ? <div className="truncate text-sm font-medium text-foreground">{writtenOff.name}</div> : null}
             {!connected && connect?.instance ? (
               <p className="truncate text-xs text-muted-foreground">{t('settings.integrations.tracker.account.instance', { instance: connect.instance })}</p>
             ) : null}
-            <p className="typography-meta text-[var(--status-warning)]">{t('settings.integrations.tracker.invalid.hint', { provider })}</p>
+            {invalidAccount ? <p className="typography-meta text-[var(--status-warning)]">{t('settings.integrations.tracker.invalid.hint', { provider })}</p> : null}
+            {attentionHealth ? (
+              <>
+                <p className="typography-meta text-muted-foreground">{attentionHealth.reason}</p>
+                {canConnect ? (
+                  <Button type="button" size="sm" variant="outline" onClick={() => reconnect(account?.id ?? writtenOff?.id)} disabled={isBusy || isWaiting}>
+                    {t('settings.integrations.tracker.actions.reconnect')}
+                  </Button>
+                ) : null}
+              </>
+            ) : null}
           </div>
         ) : null}
 
@@ -553,10 +577,20 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
                         </div>
                         {entry.status === 'invalid' ? (
                           <p className="truncate text-xs text-[var(--status-warning)]">{t('settings.integrations.tracker.status.invalid')}</p>
+                        ) : entry.health ? (
+                          <p className="truncate text-xs text-[var(--status-warning)]">{entry.health.reason}</p>
                         ) : entry.user?.name && entry.user.name !== entry.name ? (
                           <p className="truncate text-xs text-muted-foreground">{entry.user.name}</p>
                         ) : null}
+                        {entry.instance ? (
+                          <p className="truncate text-xs text-muted-foreground">{t('settings.integrations.tracker.account.instance', { instance: entry.instance })}</p>
+                        ) : null}
                       </div>
+                      {entry.health ? (
+                        <Button type="button" size="sm" variant="outline" onClick={() => reconnect(entry.id)} disabled={isBusy || isWaiting}>
+                          {t('settings.integrations.tracker.actions.reconnect')}
+                        </Button>
+                      ) : null}
                       <Button type="button" size="sm" variant="ghost" onClick={() => void activateAccount(entry.id)} disabled={isBusy || entry.status === 'invalid'}>
                         {t(copy.switchTo)}
                       </Button>
@@ -573,16 +607,17 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
             <span className="typography-micro text-muted-foreground">
               {t(copy.flowWaiting)}<BusyDots />
             </span>
-            <Button type="button" size="sm" variant="ghost" disabled={isBusy} onClick={stopWaiting}>
+            <Button type="button" size="sm" variant="ghost" disabled={isBusy} onClick={cancelSignIn}>
               {t('settings.common.actions.cancel')}
             </Button>
           </div>
         ) : canConnect ? (
           <>
+            {serviceNote}
             {connectForms}
             {connectButtons}
           </>
-        ) : (
+        ) : serviceLogin ? serviceNote : (
           <p className="typography-meta text-muted-foreground">{t(copy.unsupportedSignIn, { provider })}</p>
         )}
       </div>

@@ -1,15 +1,15 @@
 import React from 'react';
 import type { ConsoleBudget, ConsoleBudgets } from '@/types/quota';
-import { formatQuotaResetLabel } from '@/lib/quota';
+import { formatQuotaResetLabel, formatQuotaResetDuration } from '@/lib/quota';
 import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { useQuotaStore } from '@/stores/useQuotaStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import { SettingsSection } from '@/components/sections/shared/SettingsSection';
 import { UsageProgressBar } from './UsageProgressBar';
 
 type Translate = ReturnType<typeof useI18n>['t'];
 
-/** Names shown in a budget's label before the rest are counted. */
 const SHOWN_MODEL_NAMES = 2;
 
 const formatUsd = (amount: number): string => (
@@ -20,7 +20,6 @@ const formatList = (items: string[]): string => (
   new Intl.ListFormat(getCurrentIntlLocale(), { type: 'conjunction' }).format(items)
 );
 
-/** What the budget counts, in the words the Console uses. */
 const budgetLabel = (budget: ConsoleBudget, t: Translate): string => {
   const each = budget.perModel;
   const price = budget.inputPriceAtLeast === null ? null : formatUsd(budget.inputPriceAtLeast);
@@ -68,10 +67,16 @@ const sharingLabel = (budget: ConsoleBudget, workspace: string | null, t: Transl
 const BudgetRow: React.FC<{ budget: ConsoleBudget; workspace: string | null }> = ({ budget, workspace }) => {
   const { t } = useI18n();
   const displayMode = useQuotaStore((state) => state.displayMode);
+  const resetDisplay = useQuotaStore((state) => state.resetDisplay);
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
+  const now = useMinuteTickerNow(resetDisplay === 'relative');
   const left = Math.max(0, budget.limit - budget.spent);
   const displayPercent = displayMode === 'remaining' ? 100 - budget.usedPercent : budget.usedPercent;
   const resetLabel = formatQuotaResetLabel(budget.resetsAt, null, timeFormatPreference);
+  const resetDuration = resetDisplay === 'relative' ? formatQuotaResetDuration(budget.resetsAt, { now }) : null;
+  const resetText = resetDuration
+    ? t('settings.usage.card.resetsIn', { duration: resetDuration })
+    : resetLabel ? t('settings.usage.card.resetsAt', { time: resetLabel }) : '';
 
   return (
     <div className="py-3">
@@ -93,7 +98,7 @@ const BudgetRow: React.FC<{ budget: ConsoleBudget; workspace: string | null }> =
         <UsageProgressBar percent={displayPercent} tonePercent={budget.usedPercent} className="h-1.5" />
         <div className="mt-1 flex items-center justify-between gap-3">
           <span className="typography-micro text-muted-foreground">
-            {resetLabel ? t('settings.usage.card.resetsAt', { time: resetLabel }) : ''}
+            {resetText}
           </span>
           <span className="typography-micro text-muted-foreground tabular-nums">
             {t('settings.usage.consoleBudgets.spentOf', { spent: formatUsd(budget.spent), limit: formatUsd(budget.limit) })}
@@ -104,11 +109,13 @@ const BudgetRow: React.FC<{ budget: ConsoleBudget; workspace: string | null }> =
   );
 };
 
-/** The Console budgets of the OpenCode Go sign-in, below its meters; ordered by what runs out first. */
 export const ConsoleBudgetsSection: React.FC<{ consoleBudgets: ConsoleBudgets }> = ({ consoleBudgets }) => {
   const { t } = useI18n();
   return (
-    <SettingsSection title={t('settings.usage.consoleBudgets.title')}>
+    <SettingsSection
+      title={t('settings.usage.consoleBudgets.title')}
+      description={consoleBudgets.workspace ? <bdi className="wrap-anywhere">{consoleBudgets.workspace}</bdi> : undefined}
+    >
       <div className="divide-y divide-[var(--surface-subtle)]">
         {consoleBudgets.budgets.map((budget) => (
           <BudgetRow key={budget.id} budget={budget} workspace={consoleBudgets.workspace} />

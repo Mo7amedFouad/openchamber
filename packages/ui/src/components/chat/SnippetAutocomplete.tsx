@@ -11,22 +11,18 @@ import { findSnippetByTrigger, isValidSnippetName } from '@/lib/snippetNames';
 import { useMobileAutocompleteMaxHeight } from './useMobileAutocompleteMaxHeight';
 import { AutocompleteRowDetail } from './composer/ui/AutocompleteRowParts';
 import { useHeightMorph } from '@/lib/motion/useSizeMorph';
+import type { InlinePickerHandle } from '@/components/inline-picker/useInlinePicker';
 
-export interface SnippetAutocompleteHandle {
-  handleKeyDown: (key: string) => void;
-}
+export type SnippetAutocompleteHandle = InlinePickerHandle;
+
+const NO_ROW = -1;
 
 interface SnippetAutocompleteProps {
   searchQuery: string;
   onSnippetSelect: (snippet: Snippet, trigger: string) => void;
   onClose: () => void;
   style?: React.CSSProperties;
-  /**
-   * The composer's text without the `#name` being typed. With it, a new name
-   * offers to save that text as the snippet.
-   */
   draftText?: string;
-  /** Runs once the draft is saved, with the `#name` token that was typed. */
   onDraftSaved?: (typedName: string) => void;
 }
 
@@ -51,14 +47,12 @@ export const SnippetAutocomplete = React.forwardRef<SnippetAutocompleteHandle, S
 }, ref) => {
   const { t } = useI18n();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
-  // Narrowing as the user types, the box eases into its new height; its
-  // bottom edge stays on the composer (`bottom-full`), so it moves upward.
   useHeightMorph(containerRef);
   const isMobile = useUIStore((state) => state.isMobile);
-  // A caret placement brings its own max-height.
   const mobileMaxHeight = useMobileAutocompleteMaxHeight(containerRef, style?.maxHeight === undefined, 240);
-  const [selectedIndex, setSelectedIndex] = React.useState(0);
-  const selectedIndexRef = React.useRef(0);
+  const [selectedIndex, setSelectedIndex] = React.useState(NO_ROW);
+  const selectedIndexRef = React.useRef(NO_ROW);
+  const arrowChoseRef = React.useRef(false);
   const itemRefs = React.useRef<(HTMLDivElement | null)[]>([]);
   const snippets = useSnippetsStore((s) => s.snippets);
   const loadSnippets = useSnippetsStore((s) => s.loadSnippets);
@@ -80,9 +74,6 @@ export const SnippetAutocomplete = React.forwardRef<SnippetAutocompleteHandle, S
     });
   }, [query, snippets]);
 
-  // A typed name no snippet answers to can become one, from the draft or
-  // from scratch. Every way in opens the dialog, so a stray Enter on `#42`
-  // never writes a snippet.
   const actions = React.useMemo((): PickerAction[] => {
     const create = (request: Parameters<typeof openQuickCreate>[0]) => () => {
       openQuickCreate(request);
@@ -99,7 +90,6 @@ export const SnippetAutocomplete = React.forwardRef<SnippetAutocompleteHandle, S
         id: 'save-draft',
         label: t('chat.snippetAutocomplete.action.saveDraft', { name: typedName }),
         icon: 'save-3',
-        // The typed token leaves the draft, whatever name the dialog saved under.
         run: create({ name: typedName, content: draft, onSaved: onDraftSaved ? () => onDraftSaved(typedName) : undefined }),
       });
     }
@@ -107,10 +97,15 @@ export const SnippetAutocomplete = React.forwardRef<SnippetAutocompleteHandle, S
     return typedActions;
   }, [draftText, onClose, onDraftSaved, openQuickCreate, query, snippets, t]);
 
-  // A match is what the user most likely wants; with none, the first action.
   React.useEffect(() => {
-    setSelectedIndex(filteredSnippets.length ? actions.length : 0);
+    arrowChoseRef.current = false;
+    setSelectedIndex(filteredSnippets.length ? actions.length : NO_ROW);
   }, [actions.length, filteredSnippets]);
+
+  const pointAt = React.useCallback((index: number) => {
+    arrowChoseRef.current = false;
+    setSelectedIndex(index);
+  }, []);
 
   React.useEffect(() => {
     selectedIndexRef.current = selectedIndex;
@@ -135,26 +130,33 @@ export const SnippetAutocomplete = React.forwardRef<SnippetAutocompleteHandle, S
     handleKeyDown: (key: string) => {
       if (key === 'Escape') {
         onClose();
-        return;
+        return true;
       }
       const itemCount = actions.length + filteredSnippets.length;
       if (key === 'ArrowDown') {
+        arrowChoseRef.current = true;
         setSelectedIndex((prev) => (prev + 1) % itemCount);
-        return;
+        return true;
       }
       if (key === 'ArrowUp') {
-        setSelectedIndex((prev) => (prev - 1 + itemCount) % itemCount);
-        return;
+        arrowChoseRef.current = true;
+        setSelectedIndex((prev) => (prev <= 0 ? itemCount - 1 : prev - 1));
+        return true;
       }
-      if (key === 'Enter' || key === 'Tab') {
-        const index = selectedIndexRef.current;
-        if (index < actions.length) {
-          actions[index]?.run();
-          return;
-        }
-        const snippet = filteredSnippets[index - actions.length];
-        if (snippet) chooseSnippet(snippet);
+      if (key !== 'Enter' && key !== 'Tab') return false;
+      const index = selectedIndexRef.current;
+      const snippet = filteredSnippets[index - actions.length];
+      if (snippet) {
+        chooseSnippet(snippet);
+        return true;
       }
+      const action = actions[index];
+      if (action && arrowChoseRef.current) {
+        action.run();
+        return true;
+      }
+      onClose();
+      return false;
     },
   }), [actions, chooseSnippet, filteredSnippets, onClose]);
 
@@ -167,7 +169,7 @@ export const SnippetAutocomplete = React.forwardRef<SnippetAutocompleteHandle, S
             ref={(el) => { itemRefs.current[index] = el; }}
             className={cn('flex min-w-0 items-center gap-2 px-2 py-1.5 cursor-pointer rounded-lg typography-ui-label', selectedIndex === index && 'bg-interactive-selection')}
             onClick={action.run}
-            onMouseMove={() => setSelectedIndex(index)}
+            onMouseMove={() => pointAt(index)}
           >
             <Icon name={action.icon} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <span className="truncate text-muted-foreground">{action.label}</span>
@@ -181,10 +183,9 @@ export const SnippetAutocomplete = React.forwardRef<SnippetAutocompleteHandle, S
               ref={(el) => { itemRefs.current[itemIndex] = el; }}
               className={cn('flex items-center gap-2 px-2 py-1.5 cursor-pointer rounded-lg typography-ui-label', itemIndex === selectedIndex && 'bg-interactive-selection')}
               onClick={() => chooseSnippet(snippet)}
-              onMouseMove={() => setSelectedIndex(itemIndex)}
+              onMouseMove={() => pointAt(itemIndex)}
             >
               <span className="max-w-[60%] shrink-0 truncate font-semibold">#{snippet.name}</span>
-              {/* A global snippet is the user's own, as a user skill or command is. */}
               <AutocompleteRowDetail scope={snippet.source === 'project' ? 'project' : 'user'} description={snippetPreview(snippet)} />
             </div>
           );

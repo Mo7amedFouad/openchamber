@@ -4,15 +4,20 @@ import { isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
 import { toast } from '@/components/ui';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
+import { pushDeliveryLocalOnlyHintKey, usePushDeliveryLocalOnly } from '@/hooks/usePushDeliveryLocalOnly';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { getClientPlatform } from '@/lib/platform';
 import { useI18n } from '@/lib/i18n';
+import { JevAccessNote } from '@/components/sections/classification/JevAccessNote';
+import { useJevBlockedByEnterprise } from '@/stores/useEnterprisePolicyStore';
+import { useExtensionNotificationSettings } from './useExtensionNotificationSettings';
 import {
   SettingsSection,
   SettingsTwoColumn,
   SettingsCheckboxRow,
+  SettingsNewBadge,
   SettingsGroupTitle,
   SETTINGS_OPTION_STACK_CLASS,
 } from '@/components/sections/shared/SettingsSection';
@@ -34,6 +39,14 @@ const DEFAULT_NOTIFICATION_TEMPLATES = {
     titleKey: 'settings.notifications.page.template.defaults.subtask.title',
     messageKey: 'settings.notifications.page.template.defaults.subtask.message',
   },
+  workDone: {
+    titleKey: 'settings.notifications.workDone.label',
+    messageKey: 'settings.notifications.page.template.defaults.question.message',
+  },
+  waitingOnYou: {
+    titleKey: 'settings.notifications.waitingOnYou.label',
+    messageKey: 'settings.notifications.page.template.defaults.question.message',
+  },
 } as const;
 type NotificationTemplateEvent = keyof typeof DEFAULT_NOTIFICATION_TEMPLATES;
 const TEMPLATE_EVENT_LABEL_KEYS = {
@@ -41,15 +54,14 @@ const TEMPLATE_EVENT_LABEL_KEYS = {
   subtask: 'settings.notifications.page.template.event.subtask',
   error: 'settings.notifications.page.template.event.error',
   question: 'settings.notifications.page.template.event.question',
+  workDone: 'settings.notifications.workDone.label',
+  waitingOnYou: 'settings.notifications.waitingOnYou.label',
 } as const satisfies Record<NotificationTemplateEvent, string>;
 
 export const NotificationSettings: React.FC = () => {
   const { t } = useI18n();
   const isDesktop = React.useMemo(() => isDesktopShell(), []);
   const isVSCode = React.useMemo(() => isVSCodeRuntime(), []);
-  // The native Capacitor app runs in a WKWebView with no Web Notification API; it has its
-  // own native (Local Notifications) permission. Treat it as a native runtime, not a
-  // browser, so the toggle isn't gated on Notification.permission (which is stuck there).
   const isNativeApp = React.useMemo(() => {
     if (typeof window === 'undefined') return false;
     const capacitor = (window as typeof window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
@@ -60,10 +72,17 @@ export const NotificationSettings: React.FC = () => {
   const setNativeNotificationsEnabled = useUIStore(state => state.setNativeNotificationsEnabled);
   const notificationMode = useUIStore(state => state.notificationMode);
   const setNotificationMode = useUIStore(state => state.setNotificationMode);
+  const suppressMobilePushWhileDesktopActive = useUIStore(state => state.suppressMobilePushWhileDesktopActive);
+  const setSuppressMobilePushWhileDesktopActive = useUIStore(state => state.setSuppressMobilePushWhileDesktopActive);
   const notifyOnSubtasks = useUIStore(state => state.notifyOnSubtasks);
   const setNotifyOnSubtasks = useUIStore(state => state.setNotifyOnSubtasks);
   const notifyOnCompletion = useUIStore(state => state.notifyOnCompletion);
   const setNotifyOnCompletion = useUIStore(state => state.setNotifyOnCompletion);
+  const notifyOnWorkDone = useUIStore(state => state.notifyOnWorkDone);
+  const setNotifyOnWorkDone = useUIStore(state => state.setNotifyOnWorkDone);
+  const notifyOnWaitingOnYou = useUIStore(state => state.notifyOnWaitingOnYou);
+  const setNotifyOnWaitingOnYou = useUIStore(state => state.setNotifyOnWaitingOnYou);
+  const jevBlocked = useJevBlockedByEnterprise();
   const notifyOnPullRequests = useUIStore(state => state.notifyOnPullRequests);
   const setNotifyOnPullRequests = useUIStore(state => state.setNotifyOnPullRequests);
   const notifyOnError = useUIStore(state => state.notifyOnError);
@@ -78,6 +97,7 @@ export const NotificationSettings: React.FC = () => {
   const [pushSubscribed, setPushSubscribed] = React.useState(false);
   const [pushBusy, setPushBusy] = React.useState(false);
   const pushBusyBlink = useWaitingBlink(pushBusy);
+  const { notifyGuests, busyGuestId, toggleGuestNotify } = useExtensionNotificationSettings(isVSCode);
 
   React.useEffect(() => {
     if (!isBrowser) {
@@ -150,10 +170,14 @@ export const NotificationSettings: React.FC = () => {
     }
   };
 
-  const canShowNotifications = isDesktop || isVSCode || isNativeApp || (isBrowser && typeof Notification !== 'undefined' && Notification.permission === 'granted');
+  const pushLocalOnly = usePushDeliveryLocalOnly(isNativeApp);
+  const localOnlyDevice = pushLocalOnly === 'device';
+  const pushLocalOnlyHintKey = pushDeliveryLocalOnlyHintKey(pushLocalOnly);
+
+  const canShowNotifications = isDesktop || isVSCode || (isNativeApp && !localOnlyDevice) || (isBrowser && typeof Notification !== 'undefined' && Notification.permission === 'granted');
 
   const updateTemplate = (
-    event: 'completion' | 'error' | 'question' | 'subtask',
+    event: NotificationTemplateEvent,
     field: 'title' | 'message',
     value: string,
   ) => {
@@ -462,7 +486,6 @@ export const NotificationSettings: React.FC = () => {
         <SettingsSection
           settingsItem="notifications.delivery"
           title={t('settings.notifications.page.delivery.title')}
-          divider={false}
         >
           <div className={SETTINGS_OPTION_STACK_CLASS}>
             <SettingsCheckboxRow
@@ -471,6 +494,8 @@ export const NotificationSettings: React.FC = () => {
                 void handleToggleChange(checked);
               }}
               label={t('settings.notifications.page.delivery.enableLabel')}
+              disabled={localOnlyDevice}
+              description={pushLocalOnlyHintKey ? t(pushLocalOnlyHintKey) : undefined}
               info={
                 isBrowser
                   ? t('settings.notifications.page.delivery.browserPermissionHint')
@@ -479,11 +504,22 @@ export const NotificationSettings: React.FC = () => {
                     : undefined
               }
               ariaLabel={t('settings.notifications.page.delivery.enableAria')}
+              labelAccessory={(nativeNotificationsEnabled && canShowNotifications) || localOnlyDevice ? undefined : (
+                <SettingsNewBadge items={['notifications.events', ...(isVSCode ? [] : ['notifications.pullRequests', 'notifications.workDone', 'notifications.waitingOnYou'])]} />
+              )}
             />
 
-            {/* The native Capacitor app never notifies while focused (hard rule) and uses
-                generic, non-customizable text, so the "notify while focused" toggle and the
-                test button are hidden there. */}
+            {!isVSCode && (
+              <SettingsCheckboxRow
+                checked={suppressMobilePushWhileDesktopActive}
+                onChange={setSuppressMobilePushWhileDesktopActive}
+                label={t('settings.notifications.desktopActive.label')}
+                ariaLabel={t('settings.notifications.desktopActive.label')}
+                info={t('settings.notifications.desktopActive.info')}
+                settingsItem="notifications.desktop-active"
+              />
+            )}
+
             {nativeNotificationsEnabled && canShowNotifications && !isNativeApp && (
               <>
                 <SettingsCheckboxRow
@@ -524,100 +560,92 @@ export const NotificationSettings: React.FC = () => {
         </SettingsSection>
 
         {nativeNotificationsEnabled && canShowNotifications && (
-          <>
-            <SettingsSection
-              settingsItem="notifications.events"
-              title={t('settings.notifications.page.events.title')}
-            >
-              <div className={SETTINGS_OPTION_STACK_CLASS}>
-                <SettingsCheckboxRow
-                  checked={notifyOnCompletion}
-                  onChange={setNotifyOnCompletion}
-                  label={t('settings.notifications.page.events.completionLabel')}
-                  ariaLabel={t('settings.notifications.page.events.completionAria')}
-                />
-                {!isVSCode && (
-                  <SettingsCheckboxRow
-                    settingsItem="notifications.pullRequests"
-                    checked={notifyOnPullRequests}
-                    onChange={setNotifyOnPullRequests}
-                    label={t('settings.notifications.pullRequests.label')}
-                    info={t('settings.notifications.pullRequests.info')}
-                  />
-                )}
-
-                <SettingsCheckboxRow
-                  checked={notifyOnSubtasks}
-                  onChange={setNotifyOnSubtasks}
-                  label={t('settings.notifications.page.events.subtaskLabel')}
-                  ariaLabel={t('settings.notifications.page.events.subtaskAria')}
-                />
-
-                <SettingsCheckboxRow
-                  checked={notifyOnError}
-                  onChange={setNotifyOnError}
-                  label={t('settings.notifications.page.events.errorLabel')}
-                  ariaLabel={t('settings.notifications.page.events.errorAria')}
-                />
-
-                <SettingsCheckboxRow
-                  checked={notifyOnQuestion}
-                  onChange={setNotifyOnQuestion}
-                  label={t('settings.notifications.page.events.questionLabel')}
-                  ariaLabel={t('settings.notifications.page.events.questionAria')}
-                />
-              </div>
-            </SettingsSection>
-
-            {!isNativeApp && (
-            <SettingsSection
-              title={t('settings.notifications.page.template.title')}
-              description={(
+          <SettingsSection
+            settingsItem="notifications.events"
+            title={t('settings.notifications.page.events.title')}
+          >
+            <div className={SETTINGS_OPTION_STACK_CLASS}>
+              <SettingsCheckboxRow
+                checked={notifyOnCompletion}
+                onChange={setNotifyOnCompletion}
+                label={t('settings.notifications.page.events.completionLabel')}
+                ariaLabel={t('settings.notifications.page.events.completionAria')}
+              />
+              {!isVSCode && (
                 <>
-                  {t('settings.notifications.page.template.variablesLabel')}{' '}
-                  <code className="text-[var(--syntax-variable)]">{'{project_name}'}</code>{' '}
-                  <code className="text-[var(--syntax-variable)]">{'{worktree}'}</code>{' '}
-                  <code className="text-[var(--syntax-variable)]">{'{branch}'}</code>{' '}
-                  <code className="text-[var(--syntax-variable)]">{'{session_name}'}</code>{' '}
-                  <code className="text-[var(--syntax-variable)]">{'{agent_name}'}</code>{' '}
-                  <code className="text-[var(--syntax-variable)]">{'{model_name}'}</code>{' '}
-                  <code className="text-[var(--syntax-variable)]">{'{last_message}'}</code>
+                  <SettingsCheckboxRow
+                    settingsItem="notifications.workDone"
+                    checked={notifyOnWorkDone && !jevBlocked}
+                    disabled={jevBlocked}
+                    onChange={setNotifyOnWorkDone}
+                    label={t('settings.notifications.workDone.label')}
+                    info={t('settings.notifications.workDone.info')}
+                  />
+                  <SettingsCheckboxRow
+                    settingsItem="notifications.waitingOnYou"
+                    checked={notifyOnWaitingOnYou && !jevBlocked}
+                    disabled={jevBlocked}
+                    onChange={setNotifyOnWaitingOnYou}
+                    label={t('settings.notifications.waitingOnYou.label')}
+                    footer={<JevAccessNote />}
+                  />
                 </>
               )}
-            >
-              <SettingsTwoColumn className="gap-2 md:grid-cols-2 md:gap-3 lg:gap-3">
-                {(['completion', 'subtask', 'error', 'question'] as const).map((event: NotificationTemplateEvent) => (
-                  <section key={event} className="p-2">
-                    <SettingsGroupTitle className="capitalize">
-                      {t(TEMPLATE_EVENT_LABEL_KEYS[event])}
-                    </SettingsGroupTitle>
-                    <div className="mt-1.5 space-y-2">
-                      <div>
-                        <label className="typography-micro text-muted-foreground block mb-1">{t('settings.notifications.page.template.field.title')}</label>
-                        <Input
-                          value={notificationTemplates[event].title}
-                          onChange={(e) => updateTemplate(event, 'title', e.target.value)}
-                          className="h-7"
-                          placeholder={t(DEFAULT_NOTIFICATION_TEMPLATES[event].titleKey)}
-                        />
-                      </div>
-                      <div>
-                        <label className="typography-micro text-muted-foreground block mb-1">{t('settings.notifications.page.template.field.message')}</label>
-                        <Input
-                          value={notificationTemplates[event].message}
-                          onChange={(e) => updateTemplate(event, 'message', e.target.value)}
-                          className="h-7"
-                          placeholder={t(DEFAULT_NOTIFICATION_TEMPLATES[event].messageKey)}
-                        />
-                      </div>
-                    </div>
-                  </section>
-                ))}
-              </SettingsTwoColumn>
-            </SettingsSection>
-            )}
+              {!isVSCode && (
+                <SettingsCheckboxRow
+                  settingsItem="notifications.pullRequests"
+                  checked={notifyOnPullRequests}
+                  onChange={setNotifyOnPullRequests}
+                  label={t('settings.notifications.pullRequests.label')}
+                  info={t('settings.notifications.pullRequests.info')}
+                />
+              )}
 
-          </>
+              <SettingsCheckboxRow
+                checked={notifyOnSubtasks}
+                onChange={setNotifyOnSubtasks}
+                label={t('settings.notifications.page.events.subtaskLabel')}
+                ariaLabel={t('settings.notifications.page.events.subtaskAria')}
+              />
+
+              <SettingsCheckboxRow
+                checked={notifyOnError}
+                onChange={setNotifyOnError}
+                label={t('settings.notifications.page.events.errorLabel')}
+                ariaLabel={t('settings.notifications.page.events.errorAria')}
+              />
+
+              <SettingsCheckboxRow
+                checked={notifyOnQuestion}
+                onChange={setNotifyOnQuestion}
+                label={t('settings.notifications.page.events.questionLabel')}
+                ariaLabel={t('settings.notifications.page.events.questionAria')}
+              />
+            </div>
+          </SettingsSection>
+        )}
+
+        {notifyGuests.length > 0 && (
+          <SettingsSection
+            settingsItem="notifications.extensions"
+            title={t('settings.notifications.extensions.title')}
+            info={t('settings.notifications.extensions.info')}
+          >
+            <div className={SETTINGS_OPTION_STACK_CLASS}>
+              {notifyGuests.map((guest) => (
+                <SettingsCheckboxRow
+                  key={guest.id}
+                  checked={guest.notifyEnabled === true}
+                  disabled={busyGuestId === guest.id}
+                  onChange={(checked) => {
+                    void toggleGuestNotify(guest.id, checked);
+                  }}
+                  label={guest.name}
+                  ariaLabel={t('settings.notifications.extensions.toggleAria', { name: guest.name })}
+                />
+              ))}
+            </div>
+          </SettingsSection>
         )}
 
         {isBrowser && (
@@ -646,6 +674,57 @@ export const NotificationSettings: React.FC = () => {
               }
             />
           </SettingsSection>
+        )}
+
+        {nativeNotificationsEnabled && canShowNotifications && !isNativeApp && (
+        <SettingsSection
+          title={t('settings.notifications.page.template.title')}
+          description={(
+            <>
+              {t('settings.notifications.page.template.variablesLabel')}{' '}
+              <code className="text-[var(--syntax-variable)]">{'{project_name}'}</code>{' '}
+              <code className="text-[var(--syntax-variable)]">{'{worktree}'}</code>{' '}
+              <code className="text-[var(--syntax-variable)]">{'{branch}'}</code>{' '}
+              <code className="text-[var(--syntax-variable)]">{'{session_name}'}</code>{' '}
+              <code className="text-[var(--syntax-variable)]">{'{agent_name}'}</code>{' '}
+              <code className="text-[var(--syntax-variable)]">{'{model_name}'}</code>{' '}
+              <code className="text-[var(--syntax-variable)]">{'{last_message}'}</code>
+            </>
+          )}
+        >
+          <SettingsTwoColumn className="gap-2 md:grid-cols-2 md:gap-3 lg:gap-3">
+            {(isVSCode
+              ? ['completion', 'subtask', 'error', 'question'] as const
+              : ['completion', 'workDone', 'waitingOnYou', 'subtask', 'error', 'question'] as const
+            ).map((event) => (
+              <section key={event} className="p-2">
+                <SettingsGroupTitle className="capitalize">
+                  {t(TEMPLATE_EVENT_LABEL_KEYS[event])}
+                </SettingsGroupTitle>
+                <div className="mt-1.5 space-y-2">
+                  <div>
+                    <label className="typography-micro text-muted-foreground block mb-1">{t('settings.notifications.page.template.field.title')}</label>
+                    <Input
+                      value={notificationTemplates[event]?.title ?? ''}
+                      onChange={(e) => updateTemplate(event, 'title', e.target.value)}
+                      className="h-7"
+                      placeholder={t(DEFAULT_NOTIFICATION_TEMPLATES[event].titleKey)}
+                    />
+                  </div>
+                  <div>
+                    <label className="typography-micro text-muted-foreground block mb-1">{t('settings.notifications.page.template.field.message')}</label>
+                    <Input
+                      value={notificationTemplates[event]?.message ?? ''}
+                      onChange={(e) => updateTemplate(event, 'message', e.target.value)}
+                      className="h-7"
+                      placeholder={t(DEFAULT_NOTIFICATION_TEMPLATES[event].messageKey)}
+                    />
+                  </div>
+                </div>
+              </section>
+            ))}
+          </SettingsTwoColumn>
+        </SettingsSection>
         )}
     </>
   );

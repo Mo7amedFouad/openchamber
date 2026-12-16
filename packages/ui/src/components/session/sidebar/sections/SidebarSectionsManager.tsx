@@ -1,3 +1,5 @@
+import { FilterChip } from './FilterChip';
+import { selectedConditionValues, toggleWithExclusion, toggleExclusionPolarity, clearWithExclusion } from './sectionExclusionEditor';
 import React from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { DndContext, closestCenter, type DragEndEvent } from '@dnd-kit/core';
@@ -6,6 +8,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { NumberInput } from '@/components/ui/number-input';
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
@@ -21,10 +24,12 @@ import {
 import { SettingsChipGroup } from '@/components/sections/shared/SettingsSection';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { updateDesktopSettings } from '@/lib/persistence';
+import { setPinnedInWork } from '@/lib/pinnedInWork';
 import { projectPathFromId } from '@/lib/projectId';
 import {
   createSidebarSectionFromTemplate,
   DEFAULT_PIN_LIST,
+  EMPTY_SIDEBAR_SECTION_FILTER,
   hasSidebarSectionConditions,
   SIDEBAR_SECTION_ACTIVITY,
   SIDEBAR_SECTION_KINDS,
@@ -34,6 +39,9 @@ import {
   SIDEBAR_SECTION_TEXT_MAX,
   SIDEBAR_SECTION_STATES,
   SIDEBAR_SECTION_WORK_STATES,
+  SIDEBAR_SESSION_BATCH_DEFAULT,
+  SIDEBAR_SESSION_BATCH_MAX,
+  SIDEBAR_SESSION_BATCH_MIN,
   type BuiltinSidebarSectionId,
   type CustomSidebarSection,
   type SidebarSectionActivity,
@@ -42,29 +50,39 @@ import {
   type SidebarSectionTemplate,
 } from '@/lib/sidebarSections';
 import { cn, formatDirectoryName } from '@/lib/utils';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { nodeMarkOf, useNodesStore } from '@/lib/locations/nodes-store';
 import { normalizePath } from '@/lib/pathNormalization';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+import { isSplitByComputer, useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSessionFoldersStore } from '@/stores/useSessionFoldersStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useProjectsInSidebarOrder } from '../list/useProjectsInSidebarOrder';
+import { useMachineProjects } from '../list/useMachineProjects';
 import { keepRowInList, ROW_DRAG_AUTO_SCROLL, ROW_SORT_TRANSITION, useRowDragSensors } from '../rowDrag';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { GuestIcon } from '@/components/layout/GuestRailIcon';
+import { useArrangedSidebarPages, type SidebarPage } from '../pages/useSidebarPages';
 import {
   canAddSidebarSection,
   closeSectionsManager,
+  closeSidebarPagesList,
   commitSectionDraft,
   deleteSidebarPinList,
   deleteSidebarSection,
   discardSectionDraft,
   editSection,
+  openSidebarPagesList,
+  saveSidebarPageOrder,
   saveSidebarSections,
+  setSidebarPageHidden,
   setSidebarSectionHidden,
   updateSectionDraft,
   useSidebarSectionsUiStore,
 } from './sectionActions';
 
 const BUILTIN_TITLE_KEY = {
+  pages: 'sessions.sidebar.activity.pagesTitle',
   chats: 'sessions.sidebar.activity.chatsTitle',
   pinned: 'sessions.sidebar.activity.pinnedTitle',
   work: 'sessions.sidebar.work.title',
@@ -72,6 +90,7 @@ const BUILTIN_TITLE_KEY = {
 } as const satisfies Record<BuiltinSidebarSectionId, I18nKey>;
 
 const TEMPLATE_KEY = {
+  recent: 'sessions.sidebar.sections.template.recent',
   waiting: 'sessions.sidebar.sections.template.waiting',
   running: 'sessions.sidebar.sections.template.running',
   prs: 'sessions.sidebar.sections.template.prs',
@@ -94,6 +113,7 @@ const WORK_KEY = {
 } as const satisfies Record<SidebarSectionFilter['work'][number], I18nKey>;
 const KIND_KEY = {
   session: 'sessions.sidebar.sections.kind.session',
+  lead: 'sessions.sidebar.session.leadMark',
   worktree: 'sessions.sidebar.sections.kind.worktree',
   space: 'sessions.sidebar.sections.kind.space',
   run: 'sessions.sidebar.sections.kind.run',
@@ -114,29 +134,35 @@ const ACTIVITY_KEY = {
   stalled: 'sessions.sidebar.sections.activity.stalled',
 } as const satisfies Record<SidebarSectionActivity, I18nKey>;
 
-const SECTIONS_PANEL_CLASS = 'oc-surface-floating oc-glass-floating oc-popup-motion app-region-no-drag rounded-xl origin-[var(--transform-origin)] data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95';
+const SECTIONS_PANEL_CLASS = 'bg-surface-elevated oc-glass-floating oc-popup-motion app-region-no-drag rounded-xl origin-[var(--transform-origin)] data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95';
 
 const toggleIn = <T extends string>(list: readonly T[], value: T): T[] => (
   list.includes(value) ? list.filter((entry) => entry !== value) : [...list, value]
 );
 
-/**
- * The sidebar's sections in the order the user arranges them, with their
- * visibility on this surface, and the editor of one section. It opens beside
- * the sidebar, so the section being edited shows in the list as it stands.
- */
-export const SidebarSectionsManager: React.FC<{ anchor: React.RefObject<HTMLElement | null> }> = ({ anchor }) => {
+export const SidebarSectionsManager: React.FC<{
+  anchor: React.RefObject<HTMLElement | null>;
+  trigger: React.RefObject<HTMLElement | null>;
+  pages: boolean;
+}> = ({ anchor, trigger, pages }) => {
   const { t } = useI18n();
   const open = useSidebarSectionsUiStore((state) => state.managerOpen);
   const draft = useSidebarSectionsUiStore((state) => state.draft);
+  const pagesListOpen = useSidebarSectionsUiStore((state) => state.pagesListOpen) && pages;
+  let view = <SectionList pages={pages} />;
+  if (draft) view = <SectionEditor key={draft.id} draft={draft} />;
+  else if (pagesListOpen) view = <PageList />;
   return (
     <Popover.Root
       open={open}
       onOpenChange={(next, details) => {
         if (next) return;
-        // Escape in one of the panel's menus (Add condition and its lists stay
-        // open while values are picked) closes that menu, not the panel with
-        // the section being edited.
+        const target = details.reason === 'outside-press' ? details.event.target
+          : details.reason === 'focus-out' && details.event instanceof FocusEvent ? details.event.relatedTarget : null;
+        if (target instanceof Node && trigger.current?.contains(target)) {
+          details.cancel();
+          return;
+        }
         if (details.reason === 'escape-key' && document.querySelector('[role="menu"]')) {
           details.cancel();
           details.allowPropagation();
@@ -149,12 +175,10 @@ export const SidebarSectionsManager: React.FC<{ anchor: React.RefObject<HTMLElem
         <Popover.Positioner anchor={anchor} side="inline-end" align="start" sideOffset={8} collisionPadding={8} className="z-50">
           <Popover.Popup
             aria-label={t('sessions.sidebar.sections.title')}
-            // Opaque, with the floating light: the menus it opens are glass, and a
-            // glass surface under them would keep them from blurring what is behind.
-            className={cn(SECTIONS_PANEL_CLASS, 'flex max-h-[min(40rem,calc(100vh-4rem))] w-[22rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden')}
+            className={cn(SECTIONS_PANEL_CLASS, 'flex max-h-[min(40rem,calc(100vh-4rem))] w-[26rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden')}
             initialFocus={false}
           >
-            {draft ? <SectionEditor key={draft.id} draft={draft} /> : <SectionList />}
+            {view}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
@@ -162,9 +186,9 @@ export const SidebarSectionsManager: React.FC<{ anchor: React.RefObject<HTMLElem
   );
 };
 
-const SECTION_PRESETS = ['waiting', 'running', 'prs', 'stalled', 'today'] as const satisfies readonly SidebarSectionTemplate[];
+const SECTION_PRESETS = ['recent', 'waiting', 'running', 'prs', 'stalled', 'today'] as const satisfies readonly SidebarSectionTemplate[];
 
-const SectionList: React.FC = () => {
+const SectionList: React.FC<{ pages: boolean }> = ({ pages }) => {
   const { t } = useI18n();
   const sections = useSessionDisplayStore((state) => state.sections);
   const pinLists = useSessionDisplayStore((state) => state.pinLists);
@@ -181,8 +205,6 @@ const SectionList: React.FC = () => {
     <ScrollableOverlay outerClassName="min-h-0" className="flex flex-col gap-3 p-3" disableHorizontal>
       <div className="flex items-center justify-between gap-2">
         <span className="typography-ui-label font-medium text-foreground">{t('sessions.sidebar.sections.title')}</span>
-        {/* A new section starts from a preset: the common ones by name, a group
-            of projects, or one the user builds from nothing and names. */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" size="xs" disabled={!canAddSidebarSection(sections)}>
@@ -210,11 +232,12 @@ const SectionList: React.FC = () => {
       <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={SECTION_LIST_MODIFIERS} autoScroll={ROW_DRAG_AUTO_SCROLL} onDragEnd={onDragEnd}>
         <SortableContext items={sections.map((entry) => entry.id)} strategy={verticalListSortingStrategy}>
           <div className="flex flex-col gap-0.5">
-            {sections.map((entry) => <SectionRow key={entry.id} entry={entry} />)}
+            {sections.map((entry) => (entry.kind === 'builtin' && entry.id === 'pages' && !pages ? null : <SectionRow key={entry.id} entry={entry} />))}
           </div>
         </SortableContext>
       </DndContext>
       <p className="typography-micro text-muted-foreground">{t('sessions.sidebar.sections.orderHint')}</p>
+      <SessionBatchSizeRow />
       {pinLists.length > 0 ? (
         <div className="flex flex-col gap-0.5">
           <span className="typography-micro text-muted-foreground">{t('sessions.sidebar.sections.pinLists')}</span>
@@ -235,7 +258,49 @@ const SectionList: React.FC = () => {
 
 const SECTION_LIST_MODIFIERS = [keepRowInList];
 
-/** One section in the list: its name and what can be done with it here; the row drags anywhere but its controls. */
+const SessionBatchSizeRow: React.FC = () => {
+  const { t } = useI18n();
+  const size = useSessionDisplayStore((state) => state.sessionBatchSize) ?? SIDEBAR_SESSION_BATCH_DEFAULT;
+  const label = t('sessions.sidebar.sections.batchSize');
+  return (
+    <div className="flex items-center gap-2 ps-2 pe-1">
+      <span className="min-w-0 flex-1 truncate typography-ui-label text-foreground">{label}</span>
+      <NumberInput
+        aria-label={label}
+        value={size}
+        min={SIDEBAR_SESSION_BATCH_MIN}
+        max={SIDEBAR_SESSION_BATCH_MAX}
+        containerClassName="h-7 w-24"
+        deferExternalValueWhileFocused
+        onValueChange={(next) => {
+          useSessionDisplayStore.getState().setSessionBatchSize(next);
+          void updateDesktopSettings({ sidebarSessionBatchSize: useSessionDisplayStore.getState().sessionBatchSize ?? next });
+        }}
+      />
+    </div>
+  );
+};
+
+const SectionChip: React.FC<{ on: boolean; set: (on: boolean) => void; label: string; hint: string }> = ({ on, set, label, hint }) => (
+  <Tooltip>
+    <TooltipTrigger asChild>
+      <button
+        type="button"
+        aria-pressed={on}
+        onClick={() => set(!on)}
+        className={cn(
+          'inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 typography-micro focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
+          on ? 'oc-tile-inset text-foreground' : 'oc-tile text-muted-foreground hover:text-foreground',
+        )}
+      >
+        <Icon name={on ? 'check' : 'add'} className="size-3" />
+        {label}
+      </button>
+    </TooltipTrigger>
+    <TooltipContent side="top">{hint}</TooltipContent>
+  </Tooltip>
+);
+
 const SectionRow: React.FC<{ entry: SidebarSectionEntry }> = ({ entry }) => {
   const { t } = useI18n();
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: entry.id, transition: ROW_SORT_TRANSITION });
@@ -244,11 +309,12 @@ const SectionRow: React.FC<{ entry: SidebarSectionEntry }> = ({ entry }) => {
   const showPinned = useSessionDisplayStore((state) => state.showPinnedSection);
   const showWork = useSessionDisplayStore((state) => state.showWorkSection);
   const keepWorkInPlace = useSessionDisplayStore((state) => state.keepWorkInPlace);
+  const keepPinnedInPlace = useSessionDisplayStore((state) => state.keepPinnedInPlace);
+  const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
   const name = entry.kind === 'builtin' ? t(BUILTIN_TITLE_KEY[entry.id]) : entry.name;
-  // Built-in sections keep the show toggles they always had; Projects is always shown.
   let visibility: { shown: boolean; set: (shown: boolean) => void } | null = null;
-  if (entry.kind === 'custom') {
+  if (entry.kind === 'custom' || entry.id === 'pages') {
     visibility = { shown: !hiddenSections.includes(entry.id), set: (shown) => setSidebarSectionHidden(entry.id, !shown) };
   } else if (entry.id === 'chats') {
     visibility = { shown: showChats, set: (shown) => { useSessionDisplayStore.getState().setShowChatsSection(shown); void updateDesktopSettings({ sidebarShowChatsSection: shown }); } };
@@ -258,6 +324,15 @@ const SectionRow: React.FC<{ entry: SidebarSectionEntry }> = ({ entry }) => {
     visibility = { shown: showWork, set: (shown) => { useSessionDisplayStore.getState().setShowWorkSection(shown); void updateDesktopSettings({ sidebarShowWorkSection: shown }); } };
   }
   if (entry.kind === 'builtin' && entry.id === 'work' && !sessionWorkEnabled) return null;
+  let inPlace: { keep: boolean; set: (keep: boolean) => void } | null = null;
+  if (entry.kind === 'builtin' && entry.id === 'work' && showWork) {
+    inPlace = { keep: keepWorkInPlace, set: (keep) => { useSessionDisplayStore.getState().setKeepWorkInPlace(keep); void updateDesktopSettings({ sidebarKeepWorkInPlace: keep }); } };
+  } else if (entry.kind === 'builtin' && entry.id === 'pinned' && showPinned) {
+    inPlace = { keep: keepPinnedInPlace, set: (keep) => { useSessionDisplayStore.getState().setKeepPinnedInPlace(keep); void updateDesktopSettings({ sidebarKeepPinnedInPlace: keep }); } };
+  }
+  const inWork = entry.kind === 'builtin' && entry.id === 'pinned' && sessionWorkEnabled
+    ? { keep: pinnedInWork, set: (keep: boolean) => { void setPinnedInWork(keep); } }
+    : null;
   return (
     <div
       ref={setNodeRef}
@@ -267,6 +342,11 @@ const SectionRow: React.FC<{ entry: SidebarSectionEntry }> = ({ entry }) => {
     >
       <div className="flex min-h-8 items-center gap-1.5 py-1 ps-2 pe-1">
         <span className={cn('min-w-0 flex-1 truncate typography-ui-label', visibility?.shown === false ? 'text-muted-foreground' : 'text-foreground')} dir="auto">{name}</span>
+        {entry.kind === 'builtin' && entry.id === 'pages' ? (
+          <Button variant="ghost" size="icon" className="size-6" aria-label={t('sessions.sidebar.sections.choosePages')} onClick={openSidebarPagesList}>
+            <Icon name="edit" className="size-3.5" />
+          </Button>
+        ) : null}
         {entry.kind === 'custom' ? (
           <>
             <Button variant="ghost" size="icon" className="size-6" aria-label={t('sessions.sidebar.sections.edit', { name })} onClick={() => editSection(entry, false)}>
@@ -277,33 +357,69 @@ const SectionRow: React.FC<{ entry: SidebarSectionEntry }> = ({ entry }) => {
             </Button>
           </>
         ) : null}
-        {/* In work's one choice stays on its row, as a chip that says it and
-            switches it: a line under the row pushed the sections below it
-            apart, and a menu behind an edit button hid it. */}
-        {entry.kind === 'builtin' && entry.id === 'work' && showWork ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                aria-pressed={keepWorkInPlace}
-                onClick={() => { const keep = !keepWorkInPlace; useSessionDisplayStore.getState().setKeepWorkInPlace(keep); void updateDesktopSettings({ sidebarKeepWorkInPlace: keep }); }}
-                className={cn(
-                  'inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 typography-micro focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
-                  keepWorkInPlace ? 'oc-tile-inset text-foreground' : 'oc-tile text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {/* The same width either way: a mark that turns from add to check. */}
-                <Icon name={keepWorkInPlace ? 'check' : 'add'} className="size-3" />
-                {t('sessions.sidebar.sections.alsoInProjectsShort')}
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="top">{t('sessions.sidebar.sections.alsoInProjects')}</TooltipContent>
-          </Tooltip>
+        {inWork ? (
+          <SectionChip on={inWork.keep} set={inWork.set} label={t('sessions.sidebar.sections.alsoInWorkShort')} hint={t('sessions.sidebar.sections.alsoInWork')} />
+        ) : null}
+        {inPlace ? (
+          <SectionChip on={inPlace.keep} set={inPlace.set} label={t('sessions.sidebar.sections.alsoInProjectsShort')} hint={t('sessions.sidebar.sections.alsoInProjects')} />
         ) : null}
         {visibility ? (
           <Switch size="sm" checked={visibility.shown} onCheckedChange={visibility.set} aria-label={t('sessions.sidebar.sections.show', { name })} />
         ) : null}
       </div>
+    </div>
+  );
+};
+
+const PageList: React.FC = () => {
+  const { t } = useI18n();
+  const pages = useArrangedSidebarPages(true);
+  const sensors = useRowDragSensors();
+  const onDragEnd = (event: DragEndEvent): void => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const ids = pages.map((page) => page.id);
+    const from = ids.indexOf(String(active.id));
+    const to = ids.indexOf(String(over.id));
+    if (from < 0 || to < 0) return;
+    saveSidebarPageOrder(arrayMove(ids, from, to));
+  };
+  return (
+    <ScrollableOverlay outerClassName="min-h-0" className="flex flex-col gap-3 p-3" disableHorizontal>
+      <div className="flex items-center gap-1">
+        <Button variant="ghost" size="icon" className="size-6" aria-label={t('sessions.sidebar.sections.back')} onClick={closeSidebarPagesList}>
+          <Icon name="arrow-left-s" className="size-4" />
+        </Button>
+        <span className="typography-ui-label font-medium text-foreground">{t('sessions.sidebar.activity.pagesTitle')}</span>
+      </div>
+      <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={SECTION_LIST_MODIFIERS} autoScroll={ROW_DRAG_AUTO_SCROLL} onDragEnd={onDragEnd}>
+        <SortableContext items={pages.map((page) => page.id)} strategy={verticalListSortingStrategy}>
+          <div className="flex flex-col gap-0.5">
+            {pages.map((page) => <PageRow key={page.id} page={page} />)}
+          </div>
+        </SortableContext>
+      </DndContext>
+      <p className="typography-micro text-muted-foreground">{t('sessions.sidebar.sections.orderHint')}</p>
+    </ScrollableOverlay>
+  );
+};
+
+const PageRow: React.FC<{ page: SidebarPage }> = ({ page }) => {
+  const { t } = useI18n();
+  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: page.id, transition: ROW_SORT_TRANSITION });
+  const shown = useSessionDisplayStore((state) => !state.hiddenPages.includes(page.id));
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={cn('flex min-h-7 cursor-grab touch-pan-y select-none items-center gap-1.5 rounded-md py-0.5 ps-2 pe-1 active:cursor-grabbing', isDragging && 'oc-tile relative z-10 cursor-grabbing')}
+      {...listeners}
+    >
+      <span className="inline-flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
+        <GuestIcon icon={page.icon} iconSrc={page.iconSrc ?? undefined} className="size-3.5" />
+      </span>
+      <span className={cn('min-w-0 flex-1 truncate typography-ui-label', shown ? 'text-foreground' : 'text-muted-foreground')} dir="auto">{page.label}</span>
+      <Switch size="sm" checked={shown} onCheckedChange={(next) => setSidebarPageHidden(page.id, !next)} aria-label={t('sessions.sidebar.sections.show', { name: page.label })} />
     </div>
   );
 };
@@ -325,15 +441,13 @@ const CATEGORY_KEY = {
 
 const TIME_CATEGORIES: readonly ConditionCategory[] = ['text', 'states', 'work', 'pins', 'kinds', 'links', 'projectIds', 'folders', 'activity'];
 
-/** The values a condition holds; activity is one choice, "any time" being no condition. */
 const conditionValues = (filter: SidebarSectionFilter, category: ConditionCategory): readonly string[] => {
   if (category === 'activity') return filter.activity === 'any' ? [] : [filter.activity];
   if (category === 'text') return filter.text;
   return filter[category];
 };
 
-/** The filter with one value of a category turned on or off; activity takes one value or none. */
-const toggleCondition = (filter: SidebarSectionFilter, category: Exclude<ConditionCategory, 'text'>, value: string): SidebarSectionFilter => {
+const toggleCondition = (filter: SidebarSectionFilter, category: ConditionCategory, value: string): SidebarSectionFilter => {
   if (category === 'activity') {
     const activity = SIDEBAR_SECTION_ACTIVITY.find((entry) => entry === value) ?? 'any';
     return { ...filter, activity: filter.activity === activity ? 'any' : activity };
@@ -368,11 +482,15 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
   const isNew = useSidebarSectionsUiStore((state) => state.draftIsNew);
   const matchCount = useSidebarSectionsUiStore((state) => state.draftMatchCount);
   const pinLists = useSessionDisplayStore((state) => state.pinLists);
-  const projects = useProjectsInSidebarOrder(useProjectsStore((state) => state.projects));
+  const registeredProjects = useProjectsInSidebarOrder(useProjectsStore((state) => state.projects));
+  const machineProjects = useMachineProjects(registeredProjects);
+  const projects = useSessionDisplayStore(isSplitByComputer) ? registeredProjects : [...registeredProjects, ...machineProjects];
+  const nodes = useNodesStore((state) => state.nodes);
   const foldersMap = useSessionFoldersStore((state) => state.foldersMap);
-  const projectLabelOf = (project: (typeof projects)[number]): string => project.label?.trim() || formatDirectoryName(project.path, null) || project.path;
-  // The phrase being typed into Title or branch, or null while no field is
-  // open: Add condition and the row's Add open it empty.
+  const projectLabelOf = (project: (typeof projects)[number]): string => {
+    const label = project.label?.trim() || formatDirectoryName(project.path, null) || project.path;
+    return nodeIdOfLocation(project.path) ? `${label} · ${nodeMarkOf(nodes, project.path)?.name || t('sessions.sidebar.grouping.machineUnnamed')}` : label;
+  };
   const [phraseDraft, setPhraseDraft] = React.useState<string | null>(null);
   const nameId = React.useId();
   const byProjects = draft.grouping === 'project';
@@ -391,30 +509,31 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
       case 'text': return [];
     }
   };
-  // Conditions show in the order the user added them, a new one under the
-  // rest; a section opened for editing starts in the menu's order.
   const [order, setOrder] = React.useState<readonly ConditionCategory[]>(() => (
-    TIME_CATEGORIES.filter((category) => conditionValues(draft.filter, category).length > 0)
+    TIME_CATEGORIES.filter((category) => selectedConditionValues(draft.filter, category, conditionValues).length > 0)
   ));
   const placeCondition = (category: ConditionCategory, asks: boolean): void => setOrder((current) => {
     if (!asks) return current.filter((entry) => entry !== category);
     return current.includes(category) ? current : [...current, category];
   });
-  const toggle = (category: Exclude<ConditionCategory, 'text'>, value: string): void => {
-    const filter = toggleCondition(draft.filter, category, value);
-    placeCondition(category, conditionValues(filter, category).length > 0);
+  const toggle = (category: ConditionCategory, value: string): void => {
+    const filter = toggleWithExclusion(draft.filter, category, value, byProjects, conditionValues, toggleCondition);
+    placeCondition(category, selectedConditionValues(filter, category, conditionValues).length > 0);
+    updateSectionDraft({ ...draft, filter });
+  };
+  const togglePolarity = (category: ConditionCategory, value: string): void => {
+    const filter = toggleExclusionPolarity(draft.filter, category, value, conditionValues, toggleCondition);
     updateSectionDraft({ ...draft, filter });
   };
   const removeCondition = (category: ConditionCategory): void => {
     placeCondition(category, false);
     if (category === 'text') setPhraseDraft(null);
-    updateSectionDraft({ ...draft, filter: clearCondition(draft.filter, category) });
+    const filter = clearWithExclusion(draft.filter, category, clearCondition);
+    updateSectionDraft({ ...draft, filter });
   };
-  // Only the conditions the section asks for are on screen; a group of
-  // projects asks for its projects alone, so that row is always there.
   const categories: readonly ConditionCategory[] = byProjects ? ['projectIds'] : TIME_CATEGORIES;
   const isShown = (category: ConditionCategory): boolean => (
-    byProjects || conditionValues(draft.filter, category).length > 0 || (category === 'text' && phraseDraft !== null)
+    byProjects || selectedConditionValues(draft.filter, category, conditionValues).length > 0 || (category === 'text' && phraseDraft !== null)
   );
   const shown = byProjects ? categories : [
     ...order.filter(isShown),
@@ -422,7 +541,6 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
   ];
   const addable = byProjects ? [] : categories.filter((category) => !isShown(category) && (category !== 'folders' || optionsOf(category).length > 0));
   const name = draft.name.trim();
-  // A section with nothing to ask lists nothing, so it is not saved until it asks something.
   const hasConditions = byProjects ? draft.filter.projectIds.length > 0 : hasSidebarSectionConditions(draft.filter);
   let countLabel: string | null = null;
   if (!hasConditions) countLabel = byProjects ? t('sessions.sidebar.sections.needsProjects') : t('sessions.sidebar.sections.needsCondition');
@@ -430,25 +548,18 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
     if (byProjects) countLabel = matchCount === 1 ? t('sessions.sidebar.sections.matchProjectsSingle', { count: matchCount }) : t('sessions.sidebar.sections.matchProjectsPlural', { count: matchCount });
     else countLabel = matchCount === 1 ? t('sessions.sidebar.sections.matchWorksSingle', { count: matchCount }) : t('sessions.sidebar.sections.matchWorksPlural', { count: matchCount });
   }
-  // Title or branch holds phrases, any one of which matches: each is a chip
-  // like another condition's values, and Add types one more.
   const commitPhrase = (): void => {
     const phrase = (phraseDraft ?? '').trim().slice(0, SIDEBAR_SECTION_TEXT_MAX);
-    const phrases = phrase && !draft.filter.text.includes(phrase)
-      ? [...draft.filter.text, phrase].slice(0, SIDEBAR_SECTION_PHRASES_MAX)
+    const selected = selectedConditionValues(draft.filter, 'text', conditionValues);
+    const phrases = phrase && !selected.includes(phrase) && selected.length < SIDEBAR_SECTION_PHRASES_MAX
+      ? [...draft.filter.text, phrase]
       : draft.filter.text;
     setPhraseDraft(null);
-    placeCondition('text', phrases.length > 0);
+    placeCondition('text', phrases.length > 0 || (draft.filter.exclude?.text.length ?? 0) > 0);
     if (phrases !== draft.filter.text) updateSectionDraft({ ...draft, filter: { ...draft.filter, text: phrases } });
   };
-  const removePhrase = (phrase: string): void => {
-    const phrases = draft.filter.text.filter((entry) => entry !== phrase);
-    placeCondition('text', phrases.length > 0 || phraseDraft !== null);
-    updateSectionDraft({ ...draft, filter: { ...draft.filter, text: phrases } });
-  };
   const optionItems = (category: Exclude<ConditionCategory, 'text'>) => {
-    const values = conditionValues(draft.filter, category);
-    // Several values of a category can be picked, so the menu stays open; activity is one choice.
+    const values = byProjects ? conditionValues(draft.filter, category) : selectedConditionValues(draft.filter, category, conditionValues);
     return optionsOf(category).map((option) => (
       <DropdownMenuItem key={option.value} closeOnClick={category === 'activity'} onClick={() => toggle(category, option.value)} className="flex items-center justify-between gap-3">
         <span className="min-w-0 truncate" dir="auto">{option.label}</span>
@@ -485,11 +596,8 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
             { value: 'time', label: t('sessions.sidebar.sections.grouping.time') },
             { value: 'project', label: t('sessions.sidebar.sections.grouping.project') },
           ]}
-          // Switching keeps every condition and the claims choice: a group of
-          // projects reads only its projects, and saving one drops the rest.
           onChange={(grouping) => updateSectionDraft({ ...draft, grouping })}
         />
-        {/* What the chosen kind lists, so the two need no explaining elsewhere. */}
         <p className="-mt-1 typography-micro text-muted-foreground">
           {byProjects ? t('sessions.sidebar.sections.grouping.projectHint') : t('sessions.sidebar.sections.grouping.timeHint')}
         </p>
@@ -501,18 +609,10 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
                 <div key={category} className="oc-tile flex items-start gap-2 rounded-md py-1.5 ps-2.5 pe-1">
                   <span className="flex h-6 shrink-0 items-center typography-ui-label text-muted-foreground">{textLabel}</span>
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 py-0.5">
-                    {draft.filter.text.map((phrase) => (
-                      <span key={phrase} className="oc-tile-inset inline-flex h-5 min-w-0 max-w-full items-center gap-0.5 rounded ps-1.5 typography-micro text-foreground">
-                        <span className="min-w-0 truncate" dir="auto">{phrase}</span>
-                        <button
-                          type="button"
-                          className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
-                          aria-label={t('sessions.sidebar.sections.removeCondition', { name: phrase })}
-                          onClick={() => removePhrase(phrase)}
-                        >
-                          <Icon name="close" className="size-3" />
-                        </button>
-                      </span>
+                    {selectedConditionValues(draft.filter, 'text', conditionValues).map((phrase) => (
+                      <FilterChip key={phrase} label={phrase}
+                        excluded={draft.filter.exclude?.text.includes(phrase) === true}
+                        onToggle={() => togglePolarity('text', phrase)} onRemove={() => toggle('text', phrase)} />
                     ))}
                     {phraseDraft !== null ? (
                       <input
@@ -524,9 +624,6 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
                         onChange={(event) => setPhraseDraft(event.target.value)}
                         onBlur={commitPhrase}
                         onKeyDown={(event) => {
-                          // Enter adds the phrase rather than saving the section;
-                          // Escape drops it rather than closing the panel. Both
-                          // belong to an input method while it composes.
                           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                           if (event.key === 'Enter') {
                             event.preventDefault();
@@ -535,13 +632,13 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
                             event.preventDefault();
                             event.stopPropagation();
                             setPhraseDraft(null);
-                            placeCondition('text', draft.filter.text.length > 0);
+                            placeCondition('text', selectedConditionValues(draft.filter, 'text', conditionValues).length > 0);
                           }
                         }}
                         className="h-5 min-w-24 flex-1 bg-transparent px-1 typography-micro text-foreground outline-none placeholder:text-muted-foreground"
                         dir="auto"
                       />
-                    ) : draft.filter.text.length < SIDEBAR_SECTION_PHRASES_MAX ? (
+                    ) : selectedConditionValues(draft.filter, 'text', conditionValues).length < SIDEBAR_SECTION_PHRASES_MAX ? (
                       <button type="button" onClick={() => setPhraseDraft('')} className="inline-flex h-5 items-center gap-0.5 rounded border border-dashed border-[color-mix(in_srgb,var(--foreground)_24%,transparent)] px-1.5 typography-micro text-muted-foreground hover:border-[color-mix(in_srgb,var(--foreground)_40%,transparent)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50">
                         <Icon name="add" className="size-3" />
                         {t('sessions.sidebar.sections.addValue')}
@@ -554,18 +651,13 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
                 </div>
               );
             }
-            const values = conditionValues(draft.filter, category);
+            const values = byProjects ? draft.filter.projectIds : selectedConditionValues(draft.filter, category, conditionValues);
             const options = optionsOf(category);
             const categoryLabel = t(CATEGORY_KEY[category]);
-            // Each value is its own chip and leaves on its own; Add opens the
-            // category's options. Activity holds one value: its chip goes, and
-            // another is picked from Add condition.
             const addLabel = byProjects && values.length === 0
               ? t('sessions.sidebar.sections.chooseProjects')
               : t('sessions.sidebar.sections.addValue');
             return (
-              // Label, chips and the remove button share a first line 24px
-              // high, so one line of chips sits centred and more wrap below.
               <div key={category} className="oc-tile flex items-start gap-2 rounded-md py-1.5 ps-2.5 pe-1">
                 <span className="flex h-6 shrink-0 items-center typography-ui-label text-muted-foreground">{categoryLabel}</span>
                 <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 py-0.5">
@@ -574,20 +666,12 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
                     const label = options.find((option) => option.value === value)?.label
                       ?? (path ? formatDirectoryName(path, null) : value);
                     return (
-                      <span key={value} className="oc-tile-inset inline-flex h-5 min-w-0 max-w-full items-center gap-0.5 rounded ps-1.5 typography-micro text-foreground">
-                        <span className="min-w-0 truncate" dir="auto">{label}</span>
-                        <button
-                          type="button"
-                          className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
-                          aria-label={t('sessions.sidebar.sections.removeCondition', { name: label })}
-                          onClick={() => toggle(category, value)}
-                        >
-                          <Icon name="close" className="size-3" />
-                        </button>
-                      </span>
+                      <FilterChip key={value} label={label}
+                        excluded={!byProjects && conditionValues(draft.filter.exclude ?? EMPTY_SIDEBAR_SECTION_FILTER, category).includes(value)}
+                        onToggle={byProjects ? undefined : () => togglePolarity(category, value)}
+                        onRemove={() => toggle(category, value)} />
                     );
                   })}
-                  {/* Add only while the category has something left to add. */}
                   {category !== 'activity' && options.some((option) => !values.includes(option.value)) ? (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -634,7 +718,6 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
           ) : null}
         </div>
         <div className="flex flex-col gap-2">
-          {/* A group of projects always takes its projects; only a list of works chooses. */}
           {!byProjects ? (
             <label className="flex items-center gap-2 typography-ui-label">
               <span className="flex-1">{t('sessions.sidebar.sections.alsoInProjects')}</span>
@@ -647,7 +730,6 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
           </label>
         </div>
       </ScrollableOverlay>
-      {/* The count and the actions stay in reach while the conditions scroll. */}
       <div className="flex shrink-0 items-center gap-2 px-3 pb-3 pt-2">
         <span className="min-w-0 flex-1 truncate typography-micro text-muted-foreground">{countLabel}</span>
         <Button type="button" variant="outline" size="sm" onClick={discardSectionDraft}>{t('sessions.sidebar.sections.cancel')}</Button>

@@ -9,10 +9,11 @@ import { ThemeSystemProvider } from '@/contexts/ThemeSystemContext';
 import { I18nProvider } from '@/lib/i18n';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useMessageQueueStore, type FollowUpBehavior } from '@/stores/messageQueueStore';
+import { useConnectionRecoveryStore } from '@/components/connection/connectionRecovery';
 
 import { MobilePillComposer } from './MobilePillComposer';
 
-const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: boolean; canAbort?: boolean; dictationEnabled?: boolean; followUpBehavior?: FollowUpBehavior }) => {
+const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: boolean; canAbort?: boolean; canQueueFollowUp?: boolean; dictationEnabled?: boolean; followUpBehavior?: FollowUpBehavior; offline?: boolean }) => {
     const win = new Window({ url: 'http://localhost' });
     Object.defineProperty(win.navigator, 'mediaDevices', {
         value: { getUserMedia: () => Promise.resolve() },
@@ -28,6 +29,8 @@ const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: b
     const container = document.createElement('div');
     const root = createRoot(container);
     let primaryActions = 0;
+    const { actionsUnavailable } = useConnectionRecoveryStore.getState();
+    useConnectionRecoveryStore.setState({ actionsUnavailable: options.offline ?? false });
     try {
         await act(async () => root.render(
         <SyncProvider directory="/fixture" sdk={OpenCode.make({ baseUrl: "http://opencode.test", fetch: async () => new Response("[]", { headers: { "content-type": "application/json" } }) })}>
@@ -40,6 +43,7 @@ const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: b
                 hasContent={options.hasContent}
                 isVSCode={false}
                 canAbort={options.canAbort ?? false}
+                canQueueFollowUp={options.canQueueFollowUp ?? options.canAbort ?? false}
                 footerIconButtonClass="icon-button"
                 iconSizeClass="icon-size"
                 sendIconSizeClass="send-icon-size"
@@ -58,15 +62,17 @@ const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: b
         if (options.hasContent) {
             // While a turn runs the follow-up action takes the same path as an
             // idle send; the composer decides there whether to queue or steer.
-            const label = options.canAbort && (options.followUpBehavior ?? 'queue') === 'queue' ? 'Queue message' : 'Send message';
+            const label = options.offline ? 'Reconnect to send' : options.canAbort && (options.followUpBehavior ?? 'queue') === 'queue' ? 'Queue message' : 'Send message';
             const action = container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
             expect(action).not.toBeNull();
             await act(async () => { action?.click(); });
-            expect(primaryActions).toBe(1);
+            expect(action?.disabled).toBe(options.offline ?? false);
+            expect(primaryActions).toBe(options.offline ? 0 : 1);
         }
         return container.innerHTML;
     } finally {
         await act(async () => root.unmount());
+        useConnectionRecoveryStore.setState({ actionsUnavailable });
         for (const [key, descriptor] of previous) {
             if (descriptor) Object.defineProperty(globalThis, key, descriptor);
             else Reflect.deleteProperty(globalThis, key);
@@ -76,39 +82,56 @@ const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: b
 };
 
 describe('MobilePillComposer', () => {
+    test('a confirmed outage does not advertise queueing the visible draft', async () => {
+        const markup = await renderPill({ hasContent: true, newSessionDraftOpen: false, canAbort: true, offline: true });
+        expect(markup).toContain('Draft message');
+        expect(markup).not.toContain('aria-label="Queue message"');
+        expect(markup).not.toContain('#oc-time');
+        expect(markup).toContain('#oc-arrow-up');
+    });
+
     test('uses the inline action to send content while the session is idle', async () => {
         const markup = await renderPill({ hasContent: true, newSessionDraftOpen: false });
 
         expect(markup).toContain('aria-label="Send message"');
         expect(markup).not.toContain('aria-label="Queue message"');
+        expect(markup).toContain('#oc-arrow-up');
     });
 
-    test('queues content from inside the pill, between mic and stop, while the session is running', async () => {
-        // The expanded composer shows a rotated send icon labelled "Queue
-        // message" in this state; the collapsed pill must read the same.
+    test('a draft typed during a run makes the disc Send, which queues, with a bare Stop before it: a phone has no Escape', async () => {
         const markup = await renderPill({ hasContent: true, newSessionDraftOpen: false, canAbort: true });
 
-        expect(markup).toContain('aria-label="Stop generating"');
         expect(markup).toContain('aria-label="Queue message"');
-        expect(markup).toContain('-rotate-90');
         expect(markup).not.toContain('aria-label="Send message"');
+        expect(markup).toContain('#oc-time');
         const mic = markup.indexOf('aria-label="Start dictation"');
-        const queue = markup.indexOf('aria-label="Queue message"');
         const stop = markup.indexOf('aria-label="Stop generating"');
-        expect(mic).toBeLessThan(queue);
-        expect(queue).toBeLessThan(stop);
+        const queue = markup.indexOf('aria-label="Queue message"');
+        expect(mic).toBeLessThan(stop);
+        expect(stop).toBeLessThan(queue);
+        // One disc: Send's. Stop beside it is a bare icon.
+        expect(markup.match(/oc-action-disc/g)).toHaveLength(1);
     });
 
-    test('offers a plain send between mic and stop when follow-ups steer', async () => {
+    test('the same disc sends when follow-ups steer', async () => {
         const markup = await renderPill({ hasContent: true, newSessionDraftOpen: false, canAbort: true, followUpBehavior: 'steer' });
 
+        expect(markup).toContain('aria-label="Send message"');
         expect(markup).not.toContain('aria-label="Queue message"');
-        expect(markup).not.toContain('-rotate-90');
-        const mic = markup.indexOf('aria-label="Start dictation"');
-        const send = markup.indexOf('aria-label="Send message"');
-        const stop = markup.indexOf('aria-label="Stop generating"');
-        expect(mic).toBeLessThan(send);
-        expect(send).toBeLessThan(stop);
+        expect(markup).toContain('aria-label="Stop generating"');
+        expect(markup).toContain('#oc-arrow-up');
+    });
+
+    test('a running composer that cannot queue keeps the send arrow', async () => {
+        const markup = await renderPill({ hasContent: true, newSessionDraftOpen: false, canAbort: true, canQueueFollowUp: false });
+        expect(markup).toContain('#oc-arrow-up');
+    });
+
+    test('a run with an empty input shows Stop in the disc', async () => {
+        const markup = await renderPill({ hasContent: false, newSessionDraftOpen: false, canAbort: true });
+
+        expect(markup).toContain('aria-label="Stop generating"');
+        expect(markup.match(/oc-action-disc/g)).toHaveLength(1);
     });
 
     test('uses the inline send action for content in a new-session draft', async () => {

@@ -10,8 +10,9 @@ import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { OpenCodeUpdateToast } from '@/components/update/OpenCodeUpdateToast';
 import { AppLinkConfirmDialog } from '@/components/chat/AppLinkConfirmDialog';
 import { SnippetQuickCreateDialog } from '@/components/snippets/SnippetQuickCreateDialog';
-import { SharedTrustConfirmDialog } from '@/components/projects/SharedTrustConfirmDialog';
+import { GlobalQuestionDialogs } from '@/components/layout/GlobalQuestionDialogs';
 import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';
+import { VSCodeTrustReviewListener } from './VSCodeTrustReviewListener';
 import { VSCodeLayout } from '@/components/layout/VSCodeLayout';
 import { useEnterprisePolicySync } from '@/hooks/useEnterprisePolicySync';
 import { usePushVisibilityBeacon } from '@/hooks/usePushVisibilityBeacon';
@@ -31,9 +32,11 @@ import { useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { useChatWidthAttribute } from '@/hooks/useChatWidthAttribute';
 import { onHostSurfaceSeen } from '@/lib/surfaceAttention';
 import { markSessionViewed } from '@/sync/notification-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { setSessionOpener } from '@/sync/session-navigation';
 import { SyncProvider } from '@/sync/sync-context';
 import { SyncAppEffects } from './AppEffects';
 import { useAppFontEffects } from './useAppFontEffects';
@@ -58,12 +61,18 @@ function VSCodeSettings() {
     const unsubscribe = useUIStore.subscribe((state, previous) => {
       if (!state.isSettingsDialogOpen && previous.isSettingsDialogOpen) close();
     });
-    // Navigation can arrive before the Settings chunk has loaded. The host
-    // waits for this mounted owner and retains only the newest request.
     void apis.vscode?.executeCommand('openchamber.settingsReady').catch((error: Error) => {
       toast.error(error.message);
     });
-    return unsubscribe;
+    setSessionOpener((sessionId) => {
+      void apis.vscode?.executeCommand('openchamber.internal.openSession', sessionId).catch((error: Error) => {
+        toast.error(error.message);
+      });
+    });
+    return () => {
+      unsubscribe();
+      setSessionOpener(null);
+    };
   }, [apis.vscode, close]);
 
   return SettingsView ? <SettingsView onClose={close} forceMobile={screenWidth < 550} isWindowed /> : null;
@@ -78,7 +87,6 @@ export function VSCodeApp({ apis }: VSCodeAppProps) {
   const currentDirectory = useDirectoryStore((state) => state.currentDirectory);
   const error = useSessionUIStore((state) => state.error);
   const clearError = useSessionUIStore((state) => state.clearError);
-  const wideChatLayoutEnabled = useUIStore((state) => state.wideChatLayoutEnabled);
   const refreshSourceControlAuth = useSourceControlAuthStore((state) => state.refreshAll);
   const refreshSourceControlProviders = useSourceControlProviderRegistry((state) => state.refresh);
 
@@ -102,9 +110,6 @@ export function VSCodeApp({ apis }: VSCodeAppProps) {
     });
   }, [apis.vscode, isSettingsPanel]);
 
-  // Same as the window-focus effect in App.tsx: when the user can see this
-  // webview again, the selected session counts as seen. VS Code learns that from
-  // the extension host, not from a DOM focus event.
   React.useEffect(() => {
     if (isSettingsPanel) return;
     return onHostSurfaceSeen(() => {
@@ -113,12 +118,7 @@ export function VSCodeApp({ apis }: VSCodeAppProps) {
     });
   }, [isSettingsPanel]);
 
-  React.useEffect(() => {
-    document.documentElement.classList.toggle('wide-chat-layout', wideChatLayoutEnabled);
-    return () => {
-      document.documentElement.classList.remove('wide-chat-layout');
-    };
-  }, [wideChatLayoutEnabled]);
+  useChatWidthAttribute();
 
   React.useEffect(() => {
     void refreshSourceControlProviders(apis.sourceControl);
@@ -145,11 +145,12 @@ export function VSCodeApp({ apis }: VSCodeAppProps) {
                   <>
                     <SyncAppEffects backgroundWorkEnabled />
                     <VSCodeLayout />
+                    <VSCodeTrustReviewListener />
                   </>
                 )}
                 <AppLinkConfirmDialog />
                 <SnippetQuickCreateDialog />
-                <SharedTrustConfirmDialog />
+                <GlobalQuestionDialogs />
                 <OpenCodeTrustDialog />
                 <OpenCodeUpdateToast />
                 <Toaster position="top-center" />

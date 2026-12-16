@@ -19,8 +19,8 @@ import { isOpenableLink, OFFICE_LINK_MESSAGE, OFFICE_SELECTION_MESSAGE } from '.
 import { TableGrid, type TableEditing } from './TableArtifact';
 import { cellKey, type StructureChange } from './workbook/model';
 import { patchSheetView, type SheetView, type WorkbookBook } from './documentClient';
-import type { BookChange, BookEdit } from './documentProtocol';
-import type { CellRestore } from './workbook/workbookSession';
+import type { BookChange, BookEdit, SheetRows } from './documentProtocol';
+import type { CellInput, CellRestore } from './workbook/workbookSession';
 
 const MAX_UNDO = 100;
 const officeFrameMessage = z.discriminatedUnion('type', [
@@ -45,7 +45,7 @@ type LoadState =
   | { status: 'ready'; preview: OfficePreview };
 
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'failed';
-type CellEdit = { sheet: number; cells: CellRestore[] } | { sheet: number; bytes: Uint8Array<ArrayBuffer> };
+type CellEdit = { sheet: number; cells: CellRestore[]; pasted?: number[] } | { sheet: number; bytes: Uint8Array<ArrayBuffer> };
 
 const sameBytes = (left: Uint8Array, right: Uint8Array): boolean => {
   if (left.byteLength !== right.byteLength) return false;
@@ -61,10 +61,8 @@ const WorkbookView: React.FC<{
   bytes: Uint8Array<ArrayBuffer>;
   sizeBytes: number | null;
   readBytes: () => Promise<Uint8Array<ArrayBuffer>>;
-  /** Absent where the file cannot be written. */
   onSave?: (bytes: Uint8Array<ArrayBuffer>) => Promise<boolean>;
   onChangedOnDisk: () => void;
-  /** Stays with the owner, who closes the book only once this has drained. */
   queue: React.RefObject<Promise<void>>;
 }> = ({ path, book, bytes, sizeBytes, readBytes, onSave, onChangedOnDisk, queue }) => {
   const { t } = useI18n();
@@ -83,8 +81,17 @@ const WorkbookView: React.FC<{
 
   const sheet = sheets[selected] ?? sheets[0];
   const editable = Boolean(onSave) && !sheet.protected;
-  // Changes arrive between renders, and the cells they name must meet the view of now.
   const viewRef = React.useRef<SheetView | null>(null);
+  const sheetRows = React.useRef<SheetRows[]>(sheets);
+  const pastedRows = React.useRef(new Map<string, number>());
+  const countPasted = (sheetIndex: number, rows: number[], delta: 1 | -1) => {
+    for (const row of rows) {
+      const key = `${sheetIndex}:${row}`;
+      const count = (pastedRows.current.get(key) ?? 0) + delta;
+      if (count > 0) pastedRows.current.set(key, count);
+      else pastedRows.current.delete(key);
+    }
+  };
   const showView = (next: SheetView) => {
     viewRef.current = next;
     setView(next);
@@ -104,7 +111,6 @@ const WorkbookView: React.FC<{
 
   const reloadView = () => setLayoutRevision((value) => value + 1);
 
-  // A pasted block can run past the last row on screen.
   const rowNumberOf = (row: number) => (view
     ? view.rowNumbers[row] ?? (view.rowNumbers.at(-1) ?? 0) + row - view.rowNumbers.length + 1
     : 0);
@@ -130,19 +136,17 @@ const WorkbookView: React.FC<{
     }
   };
 
-  // Everything that reads or changes the workbook, its history or the file
-  // runs here in order, so a retry or an undo never overtakes an edit.
   const enqueue = (task: () => Promise<void>) => {
     queue.current = queue.current.then(task).catch(() => {
-      // The session is back on the last good file, so the view must follow it.
       setSaveStatus('failed');
       reloadView();
     });
   };
 
-  const applyChange = async ({ bytes: next, patches, unsupported: count }: BookChange) => {
+  const applyChange = async ({ bytes: next, patches, unsupported: count, rows }: BookChange) => {
     setUnsupported(count);
     latest.current = next;
+    sheetRows.current = rows;
     const updated = viewRef.current && patches ? patchSheetView(viewRef.current, patches) : null;
     if (updated) showView(updated);
     else reloadView();
@@ -152,7 +156,6 @@ const WorkbookView: React.FC<{
   const finishEdit = async (outcome: BookEdit, record: (previous: CellRestore[]) => void) => {
     if (outcome.status === 'invalid-formula') toast.error(t('filesView.artifact.office.invalidFormula'));
     if (outcome.status !== 'changed') {
-      // What was typed already shows, so the sheet has to say what it holds.
       reloadView();
       return;
     }
@@ -166,18 +169,23 @@ const WorkbookView: React.FC<{
       if (!edit) return;
       setSelected(edit.sheet);
       if ('bytes' in edit) {
+        pastedRows.current.clear();
         const { previousBytes, ...change } = await book.restoreBytes(edit.bytes);
         to.current.push({ sheet: edit.sheet, bytes: previousBytes });
         await applyChange(change);
         return;
       }
-      await finishEdit(await book.restore(edit.sheet, edit.cells), (cells) => to.current.push({ sheet: edit.sheet, cells }));
+      await finishEdit(await book.restore(edit.sheet, edit.cells), (cells) => {
+        to.current.push({ sheet: edit.sheet, cells, pasted: edit.pasted });
+        countPasted(edit.sheet, edit.pasted ?? [], from === undoStack ? -1 : 1);
+      });
     });
   };
 
   const restructure = (change: StructureChange) => {
     enqueue(async () => {
       const { previousBytes, ...outcome } = await book.restructure(change);
+      pastedRows.current.clear();
       redoStack.current = [];
       undoStack.current.push({ sheet: change.sheet, bytes: previousBytes });
       await applyChange(outcome);
@@ -185,6 +193,18 @@ const WorkbookView: React.FC<{
   };
 
   const isLocked = (row: number, column: number) => sheet.protected || Boolean(view?.lockedCells.has(cellKey(rowNumberOf(row), column)));
+  const lastRowFor = (layout: SheetView, inputs: CellInput[]) => {
+    const { rowCount, lastShownRow } = sheetRows.current[layout.sheet];
+    const reach = lastShownRow >= rowCount ? Infinity : lastShownRow;
+    const pastedSinceLayout = (row: number) => row > layout.totalRows && pastedRows.current.has(`${layout.sheet}:${row}`);
+    let last = layout.rowNumbers.at(-1) ?? 0;
+    for (const row of Array.from(new Set(inputs.map((input) => input.row))).sort((left, right) => left - right)) {
+      if (row <= last) continue;
+      if (row > reach || (row <= rowCount && !pastedSinceLayout(row))) break;
+      last = row;
+    }
+    return last;
+  };
 
   const editing: TableEditing | undefined = editable && view ? {
     canEdit: (row, column) => row >= 0 && !isLocked(row, column),
@@ -192,7 +212,6 @@ const WorkbookView: React.FC<{
     commit: (cells) => {
       const sheetIndex = selected;
       const inputs = cells.map(({ row, column, input }) => ({ row: rowNumberOf(row), column, input }));
-      // Proving a write reads the whole file back, so what was typed shows first.
       const typed = patchSheetView(view, inputs.map(({ row, column, input }) => ({
         sheet: sheetIndex,
         row,
@@ -202,10 +221,15 @@ const WorkbookView: React.FC<{
       })), true);
       if (typed) showView(typed);
       enqueue(async () => {
-        await finishEdit(await book.edit(sheetIndex, inputs), (previous) => {
+        const shown = view.rowNumbers.at(-1) ?? 0;
+        const lastRow = lastRowFor(view, inputs);
+        const writable = inputs.filter(({ row }) => row <= lastRow);
+        const pasted = writable.filter(({ row }) => row > shown).map(({ row }) => row);
+        await finishEdit(await book.edit(sheetIndex, writable), (previous) => {
           redoStack.current = [];
-          undoStack.current.push({ sheet: sheetIndex, cells: previous });
+          undoStack.current.push({ sheet: sheetIndex, cells: previous, pasted });
           if (undoStack.current.length > MAX_UNDO) undoStack.current.shift();
+          countPasted(sheetIndex, pasted, 1);
         });
       });
     },
@@ -312,21 +336,13 @@ const WorkbookView: React.FC<{
   );
 };
 
-/**
- * A Word, Excel or PowerPoint document, or its OpenDocument counterpart, as a
- * read-only preview. The bytes are read through the runtime's transport, so it
- * works wherever the file can be read, relay and phones included, and a file
- * that cannot be drawn says so and keeps its download.
- */
 export const OfficeArtifact: React.FC<{
   name: string;
   path: string;
   sizeBytes: number | null;
   loadBytes: (path: string, signal: AbortSignal) => Promise<Uint8Array<ArrayBuffer>>;
   actions?: React.ReactNode;
-  /** Writes an edited workbook; absent where the file cannot be written. */
   onSave?: (path: string, bytes: Uint8Array<ArrayBuffer>) => Promise<boolean>;
-  /** Replaced in tests; loads the renderers on first use. */
   readPreview?: ReadPreview;
 }> = ({ name, path, sizeBytes, loadBytes, actions, onSave, readPreview = readWithRenderers }) => {
   const { t } = useI18n();
@@ -335,9 +351,12 @@ export const OfficeArtifact: React.FC<{
   const work = React.useRef<Promise<void>>(Promise.resolve());
   const frameRef = React.useRef<HTMLIFrameElement>(null);
   const [selection, setSelection] = React.useState<{ quote: string; x: number; y: number } | null>(null);
-  const closeSelection = React.useCallback(() => setSelection(null), []);
+  const commentDirty = React.useRef(false);
+  const closeSelection = React.useCallback(() => {
+    commentDirty.current = false;
+    setSelection(null);
+  }, []);
 
-  // The frame has no way out, so its links arrive here, from that frame only.
   React.useEffect(() => {
     const onMessage = (event: MessageEvent<unknown>) => {
       const frame = frameRef.current;
@@ -348,6 +367,7 @@ export const OfficeArtifact: React.FC<{
         if (isOpenableLink(message.data.url)) void openExternalUrl(message.data.url);
         return;
       }
+      if (commentDirty.current) return;
       const { text, place, x, y } = message.data;
       const box = frame.getBoundingClientRect();
       setSelection(text ? { quote: place ? `${place}:\n${text}` : text, x: box.left + x, y: box.top + Math.max(0, y) - 10 } : null);
@@ -381,7 +401,6 @@ export const OfficeArtifact: React.FC<{
     })();
     return () => {
       controller.abort();
-      // An edit may still be on its way to the file.
       void work.current.finally(() => book?.close());
     };
   }, [name, path, loadBytes, readPreview, attempt]);
@@ -442,7 +461,6 @@ export const OfficeArtifact: React.FC<{
     <div className="flex h-full min-h-0 flex-col">
       <ArtifactMetaBar items={[slides, formatArtifactSize(sizeBytes)]} />
       <div className="min-h-0 flex-1 bg-[var(--surface-background)]">
-        {/* `color-scheme: normal` keeps the frame see-through under a dark theme. */}
         <iframe
           ref={frameRef}
           srcDoc={preview.html}
@@ -459,6 +477,7 @@ export const OfficeArtifact: React.FC<{
           quote={selection.quote}
           fileLabel={path}
           onClose={closeSelection}
+          onDirtyChange={(dirty) => { commentDirty.current = dirty; }}
         />
       ) : null}
     </div>

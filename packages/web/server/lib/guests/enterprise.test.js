@@ -37,6 +37,12 @@ describe('enterpriseBlockedCapabilities', () => {
     expect(enterpriseBlockedCapabilities(guest, { source: 'git', gitUrl: 'https://github.com/other/ext' }, enterprise(['https://github.com/acme/ext']))).toEqual(['origins']);
   });
 
+  test('refuses app links, which can carry data out, from any source but an allowed repository', () => {
+    const guest = { urlSchemes: ['slack'] };
+    expect(enterpriseBlockedCapabilities(guest, { source: 'zip' }, enterprise())).toEqual(['urlSchemes']);
+    expect(enterpriseBlockedCapabilities(guest, { source: 'git', gitUrl: 'https://github.com/acme/ext' }, enterprise(['https://github.com/acme/ext']))).toEqual([]);
+  });
+
   test('allows a listed repository however its URL is spelled', () => {
     const guest = { origins: ['https://api.acme.test'] };
     const policy = enterprise(['https://github.com/acme/ext']);
@@ -126,6 +132,18 @@ describe('session content in enterprise mode', () => {
   test('OpenCode reads are gated with the service that would receive them', () => {
     const guest = { service: { entry: 's.js', runtime: 'host', provides: ['opencode'] } };
     expect(enterpriseBlockedCapabilities(guest, { source: 'zip' }, enterprise())).toEqual(['service', 'opencode']);
+  });
+
+  test('marks are not gated by themselves: the service that sets them is', () => {
+    const guest = { service: { entry: 'service/main.js', runtime: 'host', keepRunning: true }, marks: true };
+    expect(enterpriseBlockedCapabilities(guest, { source: 'zip' }, enterprise())).toEqual(['service']);
+    expect(enterpriseBlockedCapabilities(guest, { source: 'git', gitUrl: 'https://github.com/acme/ext' }, enterprise(['https://github.com/acme/ext']))).toEqual([]);
+  });
+
+  test('provider account access requires an allowed extension in enterprise mode', () => {
+    const guest = { service: { entry: 'service/main.js', runtime: 'host' }, providerAccounts: true };
+    expect(enterpriseBlockedCapabilities(guest, { source: 'zip' }, enterprise())).toEqual(['service', 'providerAccounts']);
+    expect(enterpriseBlockedCapabilities(guest, { source: 'git', gitUrl: 'https://github.com/acme/ext' }, enterprise(['https://github.com/acme/ext']))).toEqual([]);
   });
 
   test('transcript is gated with the service that would receive it', () => {

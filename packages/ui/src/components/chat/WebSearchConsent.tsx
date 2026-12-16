@@ -1,4 +1,5 @@
 import React from 'react';
+import { isChatActionUnavailable, useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
@@ -6,19 +7,10 @@ import { useI18n } from '@/lib/i18n';
 import type { FormRequest } from '@/lib/opencode/model';
 import type { WebSearchConsent, WebSearchConsentOption } from '@/lib/opencode/websearch';
 import * as sessionActions from '@/sync/session-actions';
-import { agentUnavailableFrom, isFormRequestNotFoundError } from '@/sync/form-request-error';
-import { useSessions } from '@/sync/sync-context';
+import { agentUnavailableFrom, connectionLostMessage, isFormRequestNotFoundError } from '@/sync/form-request-error';
 import { ComposerFloatingPanel } from './composer/ui/ComposerFloatingPanel';
+import { useIsRequestFromSubagent } from './requestSource';
 
-/**
- * OpenCode's first-use web search question, as its own card instead of the
- * generic form. It answers the same form through the same reply path: one
- * click sends `{ [field]: option }`, "Not now" cancels the form (the search
- * fails and OpenCode asks again next time).
- *
- * The first step is allow / choose another provider / turn off; "choose"
- * makes OpenCode raise a second form listing the providers.
- */
 
 type ChoiceValue = 'allow' | 'choose' | 'disable';
 
@@ -43,7 +35,7 @@ function useConsentReply(form: FormRequest, consent: WebSearchConsent) {
     const pendingRef = React.useRef(false);
 
     const answer = React.useCallback(async (value: string) => {
-        if (pendingRef.current) return;
+        if (pendingRef.current || isChatActionUnavailable()) return;
         pendingRef.current = true;
         setPending(true);
         try {
@@ -55,6 +47,11 @@ function useConsentReply(form: FormRequest, consent: WebSearchConsent) {
                 toast.error(t('chat.chatInput.toast.agentUnavailable', { agent: unavailableAgent }));
                 return;
             }
+            const connectionLost = connectionLostMessage(error instanceof Error ? error : null, t);
+            if (connectionLost) {
+                toast.error(connectionLost);
+                return;
+            }
             toast.error(t('chat.formCard.submitFailed'), { description: t('chat.formCard.tryAgain') });
         } finally {
             pendingRef.current = false;
@@ -63,13 +60,18 @@ function useConsentReply(form: FormRequest, consent: WebSearchConsent) {
     }, [consent.fieldKey, form.id, form.sessionID, t]);
 
     const dismiss = React.useCallback(async () => {
-        if (pendingRef.current) return;
+        if (pendingRef.current || isChatActionUnavailable()) return;
         pendingRef.current = true;
         setPending(true);
         try {
             await sessionActions.cancelForm(form.sessionID, form.id);
         } catch (error) {
             if (isFormRequestNotFoundError(error)) return;
+            const connectionLost = connectionLostMessage(error instanceof Error ? error : null, t);
+            if (connectionLost) {
+                toast.error(connectionLost);
+                return;
+            }
             toast.error(t('chat.formCard.cancelFailed'), { description: t('chat.formCard.tryAgain') });
         } finally {
             pendingRef.current = false;
@@ -87,6 +89,8 @@ const ConsentBody: React.FC<{
     onDismiss: () => void;
 }> = ({ consent, pending, onAnswer, onDismiss }) => {
     const { t } = useI18n();
+    const offline = useChatActionUnavailable();
+    const disabled = pending || offline;
 
     const renderOption = (option: WebSearchConsentOption) => {
         if (consent.step === 'choice' && isChoiceValue(option.value)) {
@@ -95,16 +99,15 @@ const ConsentBody: React.FC<{
                     key={option.value}
                     variant={CHOICE_VARIANTS[option.value]}
                     size="sm"
-                    disabled={pending}
+                    disabled={disabled}
                     onClick={() => onAnswer(option.value)}
                 >
                     {t(CHOICE_LABEL_KEYS[option.value])}
                 </Button>
             );
         }
-        // Provider names, or a choice this card does not know yet: OpenCode's label.
         return (
-            <Button key={option.value} variant="outline" size="sm" disabled={pending} onClick={() => onAnswer(option.value)}>
+            <Button key={option.value} variant="outline" size="sm" disabled={disabled} onClick={() => onAnswer(option.value)}>
                 {option.label}
             </Button>
         );
@@ -117,10 +120,11 @@ const ConsentBody: React.FC<{
             </p>
             <div className="flex flex-wrap items-center gap-1.5">
                 {consent.options.map(renderOption)}
-                <Button variant="ghost" size="sm" disabled={pending} onClick={onDismiss}>
+                <Button variant="ghost" size="sm" disabled={disabled} onClick={onDismiss}>
                     {t('chat.webSearchConsent.notNow')}
                 </Button>
                 {pending ? <Icon name="loader-4" className="size-3.5 animate-spin text-muted-foreground" /> : null}
+                {offline ? <span className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</span> : null}
             </div>
             <p className="typography-micro text-muted-foreground">{t('chat.webSearchConsent.settingsHint')}</p>
         </div>
@@ -130,14 +134,9 @@ const ConsentBody: React.FC<{
 const consentTitle = (consent: WebSearchConsent, t: ReturnType<typeof useI18n>['t']): string =>
     consent.step === 'choice' ? t('chat.webSearchConsent.title') : t('chat.webSearchConsent.providerTitle');
 
-/** Docked above the composer, in place of `FormDock`'s generic panel. */
 export const WebSearchConsentDock: React.FC<{ form: FormRequest; consent: WebSearchConsent }> = ({ form, consent }) => {
     const { t } = useI18n();
-    const sessions = useSessions();
-    const isFromSubagent = React.useMemo(
-        () => Boolean(sessions.find((session) => session.id === form.sessionID)?.parentID),
-        [form.sessionID, sessions],
-    );
+    const isFromSubagent = useIsRequestFromSubagent(form.sessionID);
     const { pending, answer, dismiss } = useConsentReply(form, consent);
     const title = consentTitle(consent, t);
     return (
@@ -159,7 +158,6 @@ export const WebSearchConsentDock: React.FC<{ form: FormRequest; consent: WebSea
     );
 };
 
-/** Inline variant for the BTW sheet, which renders forms as cards. */
 export const WebSearchConsentCard: React.FC<{ form: FormRequest; consent: WebSearchConsent }> = ({ form, consent }) => {
     const { t } = useI18n();
     const { pending, answer, dismiss } = useConsentReply(form, consent);

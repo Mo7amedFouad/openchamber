@@ -1,7 +1,3 @@
-/**
- * The board's scope pickers, drawn like the draft composer's project picker:
- * a quiet trigger with the project's icon and name, and a searchable list.
- */
 
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
@@ -30,17 +26,16 @@ import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { ProjectEntry, TrackerContainer } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
+import { repositoryLabel } from '@/lib/nestedRepositories';
 import { rankByQuery } from '@/lib/search/fuzzySearch';
 import { cn, formatDirectoryName } from '@/lib/utils';
 import { trackerPresentation } from '@/lib/trackers/presentation';
+import { trackerContainerRows } from '@/lib/trackers/containerTree';
 import { useTrackerDescriptor } from '@/lib/trackers/registry';
 import { useTrackerAuthEntry, useTrackerAuthStore } from '@/stores/useTrackerAuthStore';
 
-import { repositoryLabel } from './boardRepository';
-
 const projectName = (project: ProjectEntry): string => project.label?.trim() || formatDirectoryName(project.path) || project.path;
 
-/** `toolbar`: the board's scope, beside the search. `inline`: a smaller one inside a sentence. */
 type PickerSize = 'toolbar' | 'inline';
 
 const TRIGGER_CLASS = {
@@ -54,7 +49,6 @@ export const SourceBoardProjectPicker: React.FC<{
     onSelect: (projectId: string) => void;
     ariaLabel: string;
     size: PickerSize;
-    /** The phone shell picks from a bottom sheet: a popup there cannot scroll far enough for a long list. */
     sheet?: boolean;
 }> = ({ projects, selected, onSelect, ariaLabel, size, sheet = false }) => {
     const { t } = useI18n();
@@ -176,25 +170,14 @@ export const SourceBoardProjectPicker: React.FC<{
     );
 };
 
-/** One entry of the repository picker: a repository's folder, or null for all of them. */
 type RepositoryEntry = { value: string; repository: string | null; label: string };
 
-/**
- * Which repository under the project's folder the board lists, or all of them
- * together, shown beside the project picker while the folder is not a
- * repository itself.
- */
 export const SourceBoardRepositoryPicker: React.FC<{
     repositories: readonly string[];
-    /** The listed repository's folder; null while the board lists all of them. */
     selected: string | null;
-    /** The project's folder the repository paths are shown relative to. */
     root: string;
-    /** Offers "All repositories" first; not where the runtime cannot list across repositories. */
     allAvailable: boolean;
-    /** A repository's folder, or null for all of them. */
     onSelect: (repository: string | null) => void;
-    /** The phone shell picks from a bottom sheet, like the project picker. */
     sheet?: boolean;
 }> = ({ repositories, selected, root, allAvailable, onSelect, sheet = false }) => {
     const { t } = useI18n();
@@ -219,7 +202,6 @@ export const SourceBoardRepositoryPicker: React.FC<{
         setOpen(false);
         setQuery('');
     };
-    // Not shrink-0 like the project picker: beside it, this is the one that truncates.
     const triggerClass = cn('min-w-0 w-fit justify-start gap-1 normal-case data-[popup-open]:bg-interactive-hover', TRIGGER_CLASS.toolbar);
     const triggerContent = (
         <span className="flex min-w-0 items-center gap-1.5">
@@ -307,12 +289,6 @@ export const SourceBoardRepositoryPicker: React.FC<{
 const ALL_CONTAINERS = '__all__';
 const NO_ACCOUNTS: readonly never[] = [];
 
-/**
- * Which container (a Linear team) a tracker's tab lists, and which account
- * (a Linear workspace) when the tracker connects several: accounts are few
- * and switched rarely, so they share the menu. The containers come from the
- * tracker's project mapping; a tracker without either shows no picker.
- */
 export const SourceBoardContainerPicker: React.FC<{
     provider: string;
     containers: readonly TrackerContainer[];
@@ -329,6 +305,12 @@ export const SourceBoardContainerPicker: React.FC<{
     const current = accounts.find((account) => account.current) ?? null;
     const [switching, setSwitching] = React.useState(false);
     const accountName = (account: (typeof accounts)[number]) => account.name?.trim() || account.id;
+    const sites = new Set(accounts.map((account) => account.instance).filter((instance): instance is string => Boolean(instance)));
+    const accountLabel = (account: (typeof accounts)[number]) => {
+        if (sites.size < 2 || !account.instance) return accountName(account);
+        const host = URL.canParse(account.instance) ? new URL(account.instance).host : account.instance;
+        return `${accountName(account)} · ${host}`;
+    };
     const canSwitch = descriptor.capabilities.multipleAccounts && accounts.length > 1 && Boolean(current) && Boolean(trackers);
     const containerName = containers.find((container) => container.id === selectedContainerId)?.name ?? t(copy.containerAll);
 
@@ -360,7 +342,7 @@ export const SourceBoardContainerPicker: React.FC<{
                 >
                     <span className="flex min-w-0 items-center gap-1.5">
                         <Icon name={icon} className="size-3.5 shrink-0" />
-                        {canSwitch && current ? <span className="truncate text-muted-foreground">{accountName(current)} /</span> : null}
+                        {canSwitch && current ? <span className="truncate text-muted-foreground">{accountLabel(current)} /</span> : null}
                         <span className="truncate">{containerName}</span>
                         <Icon name="arrow-down-s" className="size-4 shrink-0 opacity-50" />
                     </span>
@@ -370,14 +352,18 @@ export const SourceBoardContainerPicker: React.FC<{
                 <DropdownMenuLabel>{t(copy.containerLabel)}</DropdownMenuLabel>
                 <DropdownMenuRadioGroup value={selectedContainerId ?? ALL_CONTAINERS} onValueChange={(value) => onSelectContainer(value === ALL_CONTAINERS ? null : String(value))}>
                     <DropdownMenuRadioItem value={ALL_CONTAINERS}>{t(copy.containerAll)}</DropdownMenuRadioItem>
-                    {containers.map((container) => <DropdownMenuRadioItem key={container.id} value={container.id}>{container.name}</DropdownMenuRadioItem>)}
+                    {trackerContainerRows(containers).map(({ container, depth }) => (
+                        <DropdownMenuRadioItem key={container.id} value={container.id}>
+                            <span style={depth ? { paddingInlineStart: `${depth * 12}px` } : undefined}>{container.name}</span>
+                        </DropdownMenuRadioItem>
+                    ))}
                 </DropdownMenuRadioGroup>
                 {canSwitch && current ? (
                     <>
                         <DropdownMenuSeparator />
                         <DropdownMenuLabel>{t(copy.accountLabel)}</DropdownMenuLabel>
                         <DropdownMenuRadioGroup value={current.id} onValueChange={(value) => void activate(String(value))}>
-                            {accounts.map((account) => <DropdownMenuRadioItem key={account.id} value={account.id}>{accountName(account)}</DropdownMenuRadioItem>)}
+                            {accounts.map((account) => <DropdownMenuRadioItem key={account.id} value={account.id}>{accountLabel(account)}</DropdownMenuRadioItem>)}
                         </DropdownMenuRadioGroup>
                     </>
                 ) : null}

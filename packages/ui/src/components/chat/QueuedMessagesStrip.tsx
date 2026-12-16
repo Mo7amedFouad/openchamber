@@ -1,4 +1,5 @@
 import React, { memo } from 'react';
+import { useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import {
     DndContext,
     MouseSensor,
@@ -7,6 +8,7 @@ import {
     useSensors,
     closestCenter,
     type DragEndEvent,
+    type DragStartEvent,
 } from '@dnd-kit/core';
 import {
     SortableContext,
@@ -14,7 +16,7 @@ import {
     verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { getMessageQueueKey, useMessageQueueStore, type MessageQueueTarget, type QueuedMessage } from '@/stores/messageQueueStore';
+import { getMessageQueueKey, useMessageQueueStore, type MessageQueueTarget, type PendingQueueDrag, type QueuedMessage } from '@/stores/messageQueueStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useAgentColors } from '@/hooks/useAgentColors';
@@ -27,15 +29,15 @@ import { cn } from '@/lib/utils';
 import { getQueuedMessagePreview } from '@/lib/messages/queuedMessagePreview';
 import { withAttachmentChips } from './message/parts/attachmentCitationChips';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { countShownAttachments } from '@/sync/attachment-files';
 
 const ROW_ACTION_CLASS = 'shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground';
 
-/** The agent a queued message was captured with, in the composer agent control's colors. */
 const QueuedMessageAgentBadge: React.FC<{ agentName: string }> = ({ agentName }) => {
     const { t } = useI18n();
     const getAgentColor = useAgentColors();
     const knownAgent = useConfigStore((state) => state.agents.find((agent) => agent.name === agentName));
-    const label = agentLabel(knownAgent ?? { name: agentName, displayName: '' });
+    const label = agentLabel(knownAgent ?? { name: agentName, displayName: '' }, t);
     const { color } = getAgentColor(agentName);
 
     return (
@@ -56,21 +58,19 @@ const QueuedMessageAgentBadge: React.FC<{ agentName: string }> = ({ agentName })
 interface QueuedMessageRowProps {
     message: QueuedMessage;
     target: MessageQueueTarget;
-    /** The agent the composer would send as now; a message captured with another one says so. */
     composerAgentName: string | null | undefined;
-    onEdit: (message: QueuedMessage) => void;
-    onSend: (message: QueuedMessage) => void;
-    /** The leading slot: the queue icon for a lone message, a drag handle in the list. */
+    onEdit?: (message: QueuedMessage) => void;
+    onSend?: (message: QueuedMessage) => void;
     lead: React.ReactNode;
 }
 
 const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, composerAgentName, onEdit, onSend, lead }) => {
     const { t } = useI18n();
+    const offline = useChatActionUnavailable();
     const removeFromQueue = useMessageQueueStore((state) => state.removeFromQueue);
     const firstLine = getQueuedMessagePreview(message);
     const capturedAgentName = message.sendConfig?.agent;
-    const attachmentCount = message.attachments?.length ?? 0;
-    // `[image-1.png]` citations of the message's own files read as file chips.
+    const attachmentCount = countShownAttachments(message.attachments ?? []);
     const attachmentFilenames = React.useMemo(
         () => (message.attachments ?? []).map((file) => file.filename),
         [message.attachments],
@@ -80,7 +80,6 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
         <>
             {lead}
             {message.goal ? (
-                // Same lit target as the composer's armed goal button.
                 <span
                     role="img"
                     className="flex shrink-0 text-[var(--status-info)]"
@@ -99,7 +98,7 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
             {capturedAgentName && capturedAgentName !== composerAgentName ? (
                 <QueuedMessageAgentBadge agentName={capturedAgentName} />
             ) : null}
-            {!message.scheduledTask ? (
+            {!message.scheduledTask && onEdit && onSend ? (
                 <>
                     <Tooltip>
                         <TooltipTrigger asChild>
@@ -124,11 +123,12 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => onSend(message)}
+                                disabled={offline}
                                 onMouseDown={(event) => event.preventDefault()}
                                 className={ROW_ACTION_CLASS}
                             >
                                 <Icon name="send-plane" className="size-3.5" aria-hidden="true" />
-                                {t('chat.queuedMessage.send')}
+                                {t(offline ? 'connection.unavailable.reconnectToSend' : 'chat.queuedMessage.send')}
                             </Button>
                         </TooltipTrigger>
                         <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.queueSend')}</TooltipContent>
@@ -164,7 +164,6 @@ const SortableQueuedMessageRow = memo((props: Omit<QueuedMessageRowProps, 'lead'
     return (
         <div
             ref={setNodeRef}
-            // Translate only (no scaleX/scaleY) so the lifted row keeps its size.
             style={{ transform: CSS.Translate.toString(transform), transition }}
             className={cn(ROW_CLASS, isDragging && 'relative z-10 opacity-60')}
         >
@@ -196,22 +195,14 @@ SortableQueuedMessageRow.displayName = 'SortableQueuedMessageRow';
 interface QueuedMessagesStripProps {
     target: MessageQueueTarget | null;
     composerAgentName: string | null | undefined;
-    /** The composer takes the message out of the queue and restores it. */
-    onEditMessage: (messageId: string) => void;
-    onSendMessage: (messageId: string) => void;
+    onEditMessage?: (messageId: string) => void;
+    onSendMessage?: (messageId: string) => void;
 }
 
 const EMPTY_QUEUE: QueuedMessage[] = [];
 
-/**
- * Messages waiting for the running turn, as a top row of the composer next to
- * the background commands. One message is its own row; several collapse into
- * a count that expands in place into a reorderable list.
- */
 export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMessage, onSendMessage }: QueuedMessagesStripProps) => {
     const { t } = useI18n();
-    // One shared preference, so the list stays open (or closed) across
-    // session switches instead of resetting with the queue key.
     const expanded = useUIStore((state) => state.messageQueueExpanded);
     const setMessageQueueExpanded = useUIStore((state) => state.setMessageQueueExpanded);
     const listId = React.useId();
@@ -226,27 +217,43 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
         )
     );
     const reorderQueue = useMessageQueueStore((state) => state.reorderQueue);
+    const dragList = React.useRef<HTMLElement | null>(null);
+    const activeDrag = React.useRef<{ event: Event; pending?: PendingQueueDrag } | undefined>(undefined);
+    const bindDragList = React.useCallback((node: HTMLElement | null) => {
+        dragList.current = node;
+        if (!node) activeDrag.current = undefined;
+    }, []);
 
     const sensors = useSensors(
-        // Desktop: drag after a small move so other clicks still register.
         useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
-        // Touch: long-press to drag (tap still hits buttons, swipe scrolls).
         useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
     );
 
+    const handleDragStart = React.useCallback(({ active, activatorEvent }: DragStartEvent) => {
+        if (!target || !(activatorEvent.target instanceof Node) || !dragList.current?.contains(activatorEvent.target)) return;
+        activeDrag.current = undefined;
+        const id = String(active.id);
+        const item = useMessageQueueStore.getState().capturePendingQueueItem(target, id);
+        activeDrag.current = { event: activatorEvent, pending: item ? { id, item } : undefined };
+    }, [target]);
+
     const handleDragEnd = React.useCallback((event: DragEndEvent) => {
-        const { active, over } = event;
+        const { active, activatorEvent, over } = event;
+        const start = activeDrag.current;
+        if (!start || start.event !== activatorEvent) return;
+        activeDrag.current = undefined;
         if (!over || active.id === over.id || !target) return;
-        reorderQueue(target, String(active.id), String(over.id));
+        reorderQueue(target, String(active.id), String(over.id), start.pending);
     }, [target, reorderQueue]);
 
     const handleEdit = React.useCallback((message: QueuedMessage) => {
-        onEditMessage(message.id);
+        onEditMessage?.(message.id);
     }, [onEditMessage]);
 
     const handleSend = React.useCallback((message: QueuedMessage) => {
-        onSendMessage(message.id);
+        onSendMessage?.(message.id);
     }, [onSendMessage]);
+    const writable = Boolean(onEditMessage && onSendMessage);
 
     if (!target || queuedMessages.length === 0) return null;
 
@@ -257,15 +264,14 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
                     message={queuedMessages[0]}
                     target={target}
                     composerAgentName={composerAgentName}
-                    onEdit={handleEdit}
-                    onSend={handleSend}
+                    onEdit={writable ? handleEdit : undefined}
+                    onSend={writable ? handleSend : undefined}
                     lead={<Icon name="time" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
                 />
             </div>
         );
     }
 
-    // The whole header toggles the list, as the background commands header does.
     return (
         <div role="group" className="border-b border-edge" aria-label={t('chat.queuedMessage.title')}>
             <div className="flex oc-composer-row items-center ps-3 pe-3">
@@ -293,25 +299,28 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
             </div>
             {expanded ? (
                 <DndContext
+                    key={queueKey}
                     sensors={sensors}
                     collisionDetection={closestCenter}
+                    onDragStart={handleDragStart}
                     onDragEnd={handleDragEnd}
+                    onDragCancel={({ activatorEvent }) => {
+                        if (activeDrag.current?.event === activatorEvent) activeDrag.current = undefined;
+                    }}
                 >
                     <SortableContext
                         items={queuedMessages.map((m) => m.id)}
                         strategy={verticalListSortingStrategy}
                     >
-                        {/* Four rows, then the list scrolls, so a long queue
-                            cannot push the editor off a short screen. */}
-                        <ScrollableOverlay id={listId} outerClassName="max-h-40" className="overscroll-contain" disableHorizontal>
+                        <ScrollableOverlay ref={bindDragList} id={listId} outerClassName="max-h-40" className="overscroll-contain" disableHorizontal>
                             {queuedMessages.map((message) => (
                                 <SortableQueuedMessageRow
                                     key={message.id}
                                     message={message}
                                     target={target}
                                     composerAgentName={composerAgentName}
-                                    onEdit={handleEdit}
-                                    onSend={handleSend}
+                                    onEdit={writable ? handleEdit : undefined}
+                                    onSend={writable ? handleSend : undefined}
                                 />
                             ))}
                         </ScrollableOverlay>

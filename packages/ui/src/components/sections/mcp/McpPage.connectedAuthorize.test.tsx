@@ -1,4 +1,4 @@
-import { afterAll, expect, spyOn, test } from 'bun:test';
+import { afterAll, expect, jest, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import type { IntegrationInfo } from '@opencode/client';
 
@@ -181,5 +181,91 @@ test('Authorize survives needs_auth while browser sign-in is pending and reconne
     cancel.mockRestore();
     status.mockRestore();
     connect.mockRestore();
+  }
+});
+
+test('a sign-in started on needs_auth survives the server reconnecting as pending', async () => {
+  await renderConnectedServer(true);
+  const needsAuth = { gmail: { name: 'gmail', status: { status: 'needs_auth' as const, error: 'Authorization required' } } };
+  await act(async () => { useMcpStore.setState({ getStatusForDirectory: () => needsAuth }); });
+  const time = { created: 1, expires: 2 };
+  let finishStart!: (result: Awaited<ReturnType<typeof sdk.integration.oauth.connect>>) => void;
+  const startResult = new Promise<Awaited<ReturnType<typeof sdk.integration.oauth.connect>>>((resolve) => {
+    finishStart = resolve;
+  });
+  const connect = spyOn(sdk.integration.oauth, 'connect').mockImplementation(() => startResult);
+  const status = spyOn(sdk.integration.oauth, 'status').mockImplementation(async () => ({
+    location: { directory: '/test' },
+    data: { status: 'pending', time },
+  }));
+  const cancel = spyOn(sdk.integration.oauth, 'cancel').mockImplementation(async () => {});
+  try {
+    const start = [...document.body.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === 'Sign in' && button.closest('.space-y-3'),
+    );
+    if (!start) throw new Error('sign-in button missing');
+    await act(async () => { start.click(); });
+    // Starting from another machine writes the redirect, and OpenCode reconnects the server.
+    const pending = { gmail: { name: 'gmail', status: { status: 'pending' as const } } };
+    await act(async () => { useMcpStore.setState({ getStatusForDirectory: () => pending }); });
+    await act(async () => {
+      finishStart({
+        location: { directory: '/test' },
+        data: { attemptID: 'remote-attempt', mode: 'auto', url: '', instructions: 'Finish signing in', time },
+      });
+    });
+    expect(cancel.mock.calls).toHaveLength(0);
+    expect(document.body.textContent).toContain('Waiting for authorization');
+  } finally {
+    await act(async () => root?.unmount());
+    root = null;
+    cancel.mockRestore();
+    status.mockRestore();
+    connect.mockRestore();
+  }
+});
+
+test('a dropped OAuth status read leaves the paste field until the server ends the attempt', async () => {
+  await renderConnectedServer(true);
+  const oauthPath = `/api/integration/${oauthIntegration.id}/connect/oauth`;
+  const location = { directory: '/test' };
+  const time = { created: 1, expires: 2 };
+  let disconnected = true;
+  fetchSpy.mockImplementation(async (input) => {
+    const path = new URL(input instanceof Request ? input.url : String(input), 'http://localhost').pathname;
+    if (path === oauthPath) {
+      return Response.json({ location, data: {
+        attemptID: 'paste-attempt', mode: 'auto', url: '', instructions: 'Finish signing in', time, paste: true,
+      } });
+    }
+    if (path === `${oauthPath}/paste-attempt`) {
+      if (disconnected) throw new Error('relay tunnel reset: relay socket closed (code 1006)');
+      return Response.json({ _tag: 'IntegrationAttemptNotFoundError', message: 'OAuth attempt not found' }, { status: 404 });
+    }
+    return Response.json({ home: '/test' });
+  });
+  jest.useFakeTimers();
+  try {
+    const authorize = [...document.body.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === 'Authorize',
+    );
+    if (!authorize) throw new Error('Authorize button missing');
+    await act(async () => { authorize.click(); });
+    const pasteField = () => document.querySelector('input[aria-label="Paste the address from the browser"]');
+    expect(pasteField()).not.toBeNull();
+
+    await act(async () => { jest.advanceTimersByTime(1500); });
+    expect(pasteField()).not.toBeNull();
+    expect(document.body.textContent).not.toContain('relay tunnel reset');
+
+    disconnected = false;
+    await act(async () => { jest.advanceTimersByTime(3000); });
+    expect(pasteField()).toBeNull();
+    expect(document.body.textContent).toContain('OAuth attempt not found');
+  } finally {
+    await act(async () => root?.unmount());
+    root = null;
+    jest.useRealTimers();
+    fetchSpy.mockImplementation(async () => Response.json({ home: '/test' }));
   }
 });

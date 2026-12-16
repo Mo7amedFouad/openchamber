@@ -1,21 +1,26 @@
 import type { Session } from '@/lib/opencode/model';
+import { nodeIdOfLocation, routesToUpstream, upstreamRootDirectory } from '@/lib/locations/location';
+import { movedToOf, readSessionMoveRedirect } from '@/lib/locations/machine-work-api';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { formatMessage, useI18nStore } from '@/lib/i18n';
+import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
 import { getBtwOriginalSessionID } from '@/lib/sessionBtwMetadata';
 import { ensureGlobalSessionsLoaded, resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useBtwStore } from '@/stores/useBtwStore';
-import { useSessionUIStore } from '@/sync/session-ui-store';
+import { getAdmissionNavigationRevision, useSessionUIStore } from '@/sync/session-ui-store';
 import { setSessionOpener } from '@/sync/session-navigation';
+import { admitUnlistedSession } from '@/sync/unlisted-session';
+import { revealPanelQuestion } from '@/lib/workflows/panel';
 import { requestMessageFocus } from './messageFocus';
+import { toast } from 'sonner';
 
-// Only synchronous selection notifications inside a redirect replace history.
 let redirecting = false;
+let moveLookupRevision = 0;
 export const isSessionOpenRedirect = (): boolean => redirecting;
 
 export type SessionOpenOptions = {
-  /** The owning directory when the caller already knows it (a desktop event or a notification carries one). */
   directory?: string | null;
-  /** The message a link names. */
   messageId?: string | null;
-  /** Native jump-list entries may outlive their session. Unknown IDs do not select anything. */
   requireKnownSession?: boolean;
 };
 
@@ -30,12 +35,6 @@ const btwParentOf = (session: Session | undefined): string | null => {
   return parentId && session && parentId !== session.id ? parentId : null;
 };
 
-/**
- * A `/btw` fork is a side transcript inside its parent's panel, not a session
- * of its own: no list shows it, so opening it by id strands the reader in a
- * transcript with no way back. Resolve it to its parent when that parent still
- * exists; a deleted parent leaves only the fork to open.
- */
 const targetFor = (
   session: Session | undefined,
   fallbackId: string,
@@ -60,15 +59,51 @@ const selectTarget = (target: SessionOpenTarget, directoryHint: string | null): 
   }
 };
 
-/**
- * Opens the session a route, a link, a notification, or a toast names.
- *
- * A message link keeps its named session: the message lives in that
- * transcript, and selecting the parent would not find it.
- */
+async function resolveMachineMove(requestedId: string) {
+  const seen = new Set<string>();
+  let id = requestedId;
+  let destination: Awaited<ReturnType<typeof readSessionMoveRedirect>> = null;
+  while (!seen.has(id) && seen.size < 12) {
+    seen.add(id);
+    const record = useGlobalSessionsStore.getState().entityById.get(id);
+    const redirect = await readSessionMoveRedirect(id).catch(() => null) ?? movedToOf(record?.metadata, id);
+    if (!redirect) return destination;
+    destination = redirect;
+    if (!redirect.key) return destination;
+    id = redirect.sessionId;
+  }
+  return destination && { ...destination, key: null };
+}
+
+async function followMachineMove(requestedId: string, moveLookup: number, messageId: string | null) {
+  const isCurrent = captureRuntimeInstance();
+  const destination = await resolveMachineMove(requestedId);
+  if (!destination || !isCurrent() || moveLookup !== moveLookupRevision) return;
+  const current = useSessionUIStore.getState().currentSessionId;
+  if (current !== null && current !== requestedId) return;
+  if (!destination.key) {
+    toast.info(formatMessage(useI18nStore.getState().dictionary, 'machineWork.moved.text', { machine: destination.machine }));
+    return;
+  }
+  if (messageId) requestMessageFocus(destination.sessionId, messageId);
+  redirecting = true;
+  try {
+    await useSessionUIStore.getState().setCurrentSession(destination.sessionId, destination.key, { confirmedDirectory: true });
+  } finally {
+    redirecting = false;
+  }
+}
+
 export async function openSession(sessionId: string, options: SessionOpenOptions = {}): Promise<void> {
   const requestedId = sessionId.trim();
   if (!requestedId) return;
+  const moveLookup = ++moveLookupRevision;
+  const messageId = options.messageId?.trim() || null;
+  const listed = useGlobalSessionsStore.getState().entityById.get(requestedId);
+  if (!isVSCodeBootstrapPresent() && /^ses_[A-Za-z0-9]{8,64}$/.test(requestedId)
+    && (!listed || movedToOf(listed.metadata, requestedId) || options.directory == null)) {
+    void followMachineMove(requestedId, moveLookup, messageId);
+  }
   if (options.requireKnownSession) {
     const selectedBeforeLoad = useSessionUIStore.getState().currentSessionId;
     const snapshot = await ensureGlobalSessionsLoaded().catch(() => null);
@@ -76,7 +111,6 @@ export async function openSession(sessionId: string, options: SessionOpenOptions
     if (!snapshot || ![...snapshot.activeSessions, ...snapshot.archivedSessions].some((session) => session.id === requestedId)) return;
   }
 
-  const messageId = options.messageId?.trim() || null;
   if (messageId) requestMessageFocus(requestedId, messageId);
 
   const initialStore = useGlobalSessionsStore.getState();
@@ -85,9 +119,6 @@ export async function openSession(sessionId: string, options: SessionOpenOptions
     : targetFor(initialStore.entityById.get(requestedId), requestedId, (parentId) => initialStore.entityById.has(parentId));
   selectTarget(initialTarget, options.directory?.trim() || null);
 
-  // Cold loads often do not know the owning directory, or even the session
-  // record, so the first selection can guess. Once the global list is
-  // available, re-select with what it says unless the user already moved.
   const snapshot = await ensureGlobalSessionsLoaded().catch(() => null);
   if (!snapshot) return;
 
@@ -114,22 +145,35 @@ export async function openSession(sessionId: string, options: SessionOpenOptions
   latest.setCurrentSession(target.sessionId, target.directory);
 }
 
-/**
- * Opens a session link and, for a message link, asks the session's timeline
- * to show that message: on entry, or right away if the session is open.
- */
 export function openSessionLink(sessionId: string, messageId: string | null): Promise<void> {
   return openSession(sessionId, { messageId });
 }
 
-/**
- * Select a session named by `/?session=`.
- */
+export async function openSessionOnMachine(sessionId: string, nodeId: string): Promise<boolean> {
+  const root = upstreamRootDirectory(`node:${nodeId}`);
+  if (!root || nodeIdOfLocation(root) !== nodeId) return false;
+  const isCurrent = captureRuntimeInstance();
+  const navigation = getAdmissionNavigationRevision();
+  const stillSelected = () => isCurrent() && navigation === getAdmissionNavigationRevision();
+  const known = useGlobalSessionsStore.getState().entityById.get(sessionId);
+  const cached = known?.id === sessionId ? resolveGlobalSessionDirectory(known) : null;
+  const directory = cached && routesToUpstream(cached, `node:${nodeId}`)
+    ? cached : await admitUnlistedSession(sessionId, { machineRoot: root }, stillSelected).catch(() => null);
+  if (!directory || !stillSelected()) return false;
+  await useSessionUIStore.getState().setCurrentSession(sessionId, directory, { confirmedDirectory: true });
+  const state = useSessionUIStore.getState();
+  return isCurrent() && state.currentSessionId === sessionId && state.currentSessionDirectory === directory;
+}
+
+export async function openSessionForNotice(sessionId: string, options: SessionOpenOptions = {}): Promise<void> {
+  await openSession(sessionId, options);
+  if (!options.messageId) revealPanelQuestion(sessionId, options.directory?.trim() || null);
+}
+
 export function openSessionFromRoute(sessionId: string): Promise<void> {
   return openSession(sessionId);
 }
 
-// Register here to keep the session store independent of the router.
 setSessionOpener((sessionId, directory) => {
   void openSession(sessionId, { directory });
 });

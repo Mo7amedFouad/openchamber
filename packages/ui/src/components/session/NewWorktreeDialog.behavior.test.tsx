@@ -1,5 +1,5 @@
 import React, { act } from 'react';
-import { describe, expect, mock, test } from 'bun:test';
+import { describe, expect, jest, mock, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 // React detects input-event support when its DOM renderer is first imported.
@@ -16,6 +16,7 @@ for (const [name, descriptor] of previousRendererGlobals) {
 }
 rendererWindow.close();
 
+type ReferencePickerSelectionForTest = import('@/components/references/referencePickerItems').ReferencePickerSelection;
 type ReferenceConfirm = (selections: import('@/components/references/referencePickerItems').ReferencePickerSelection[]) => Promise<unknown>;
 
 const project = { id: 'project-a', path: '/workspace/project-a' };
@@ -143,6 +144,7 @@ mock.module('@/hooks/useRuntimeAPIs', () => ({
 mock.module('@/stores/useGitStore', () => ({
   ...actualGitStore,
   useGitBranches: () => ({ all: ['main'] }),
+  useGitBranchesFetchedAt: () => 1,
   useGitLoadingBranches: () => false,
   useGitStore: selectGitState,
 }));
@@ -161,6 +163,7 @@ mock.module('@/lib/worktrees/worktreeCreate', () => ({ createWorktreeWithDefault
 } }));
 mock.module('@/lib/worktrees/worktreeBootstrap', () => ({ waitForWorktreeBootstrap: async () => undefined }));
 mock.module('@/lib/openchamberConfig', () => ({
+  getWorktreeCreateCommand: async () => '',
   getProjectSetup: async () => ({ setupWorktree: ['bun install'] }),
   getWorktreeSetupCommands: async () => [],
   getWorktreeSetupWaitEnabled: async () => false,
@@ -596,6 +599,75 @@ describe('NewWorktreeDialog behavior', () => {
       expect(lastCreateNames).toEqual({ branchName: '测试分支', worktreeName: 'draft-name' });
     } finally {
       await act(async () => root.unmount());
+      dom.restore();
+    }
+  });
+
+  test('checks the names once after a field loses focus', async () => {
+    jest.useFakeTimers();
+    const dom = installDom();
+    const root = createRoot(dom.container);
+    validatedNames = [];
+    try {
+      await act(async () => root.render(<I18nProvider><NewWorktreeDialog open onOpenChange={() => undefined} /></I18nProvider>));
+      const branchInput = dom.container.querySelector<HTMLInputElement>('input[placeholder="feature/my-awesome-feature"]');
+      if (!branchInput) throw new Error('Missing branch field');
+      await act(async () => { branchInput.dispatchEvent(new Event('focusout', { bubbles: true })); });
+      // The check is debounced by 300 ms; let several of those windows pass and render.
+      for (let i = 0; i < 4; i += 1) {
+        await act(async () => { jest.advanceTimersByTime(350); });
+      }
+      expect(validatedNames).toEqual([{ branchName: 'draft-name', worktreeName: 'draft-name' }]);
+    } finally {
+      await act(async () => root.unmount());
+      dom.restore();
+      jest.useRealTimers();
+    }
+  });
+
+  test('an app link on the linked item asks before it opens, while a web link stays a plain link', async () => {
+    const dom = installDom();
+    const root = createRoot(dom.container);
+    const { getAppLinkConfirmationSnapshot, settleAppLinkConfirmation } = await import('@/components/chat/appLinkConfirmation');
+    const opened: string[] = [];
+    window.open = (url?: string | URL) => { opened.push(String(url)); return null; };
+    const issue = (url: string): ReferencePickerSelectionForTest => ({
+      source: 'repository', includeDiff: false,
+      reference: {
+        kind: 'issue', provider: 'github', number: 7, title: 'Linked note', url,
+        body: '', bodyTruncated: false, createdAt: null, updatedAt: null, author: null, labels: [], commentCount: 0,
+        sourceRepo: { owner: 'acme', repo: 'app', source: 'origin' }, state: 'open',
+      },
+    });
+    const openControl = () => {
+      const title = [...dom.container.querySelectorAll('span')].find((span) => span.textContent === 'Linked note');
+      if (!title?.parentElement) throw new Error('Missing linked item row');
+      return title.parentElement;
+    };
+    const appLink = 'obsidian://open?vault=V&file=P';
+    try {
+      await act(async () => root.render(<I18nProvider><NewWorktreeDialog open onOpenChange={() => undefined} initialSelection={issue(appLink)} /></I18nProvider>));
+      const row = openControl();
+      expect(row.querySelector('a')).toBeNull();
+      const button = row.querySelector<HTMLButtonElement>('button:not([aria-label])');
+      if (!button) throw new Error('Missing app link button');
+      await act(async () => button.click());
+      expect(getAppLinkConfirmationSnapshot()?.url).toBe(appLink);
+      expect(opened).toEqual([]);
+      await act(async () => settleAppLinkConfirmation('cancel'));
+      expect(getAppLinkConfirmationSnapshot()).toBeNull();
+      expect(opened).toEqual([]);
+
+      await act(async () => root.unmount());
+      const webRoot = createRoot(dom.container);
+      const webLink = 'https://github.com/acme/app/issues/7';
+      await act(async () => webRoot.render(<I18nProvider><NewWorktreeDialog open onOpenChange={() => undefined} initialSelection={issue(webLink)} /></I18nProvider>));
+      const anchor = openControl().querySelector('a');
+      expect(anchor?.getAttribute('href')).toBe(webLink);
+      expect(anchor?.getAttribute('target')).toBe('_blank');
+      await act(async () => webRoot.unmount());
+    } finally {
+      settleAppLinkConfirmation('cancel');
       dom.restore();
     }
   });

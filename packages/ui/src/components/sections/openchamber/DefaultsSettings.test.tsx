@@ -20,6 +20,11 @@ type ConfigState = {
   setSettingsDefaultModel: () => void;
   setSettingsDefaultVariant: () => void;
   setSettingsDefaultAgent: () => void;
+  setChatsDefaultModel: () => void;
+  setChatsDefaultVariant: () => void;
+  setChatsDefaultAgent: () => void;
+  chatsDefaultModel?: string;
+  chatsDefaultAgent?: string;
   selectionSource: 'auto';
   agentSelectionSource: 'auto';
   agents: Array<{ name: string; model?: { providerID: string; id: string } }>;
@@ -37,6 +42,9 @@ const configState: ConfigState = {
   setSettingsDefaultModel: () => undefined,
   setSettingsDefaultVariant: () => undefined,
   setSettingsDefaultAgent: () => undefined,
+  setChatsDefaultModel: () => undefined,
+  setChatsDefaultVariant: () => undefined,
+  setChatsDefaultAgent: () => undefined,
   selectionSource: 'auto',
   agentSelectionSource: 'auto',
   agents: [],
@@ -53,12 +61,17 @@ const selectionState = {
   getSessionAgentSelection: () => undefined,
 };
 
-const sessionState = { currentSessionId: null } satisfies { currentSessionId: string | null };
+type SessionState = { currentSessionId: string | null; newSessionDraft?: { open: boolean; target: 'chat' | 'project' } };
+
+const sessionState: SessionState = { currentSessionId: null };
 let savedSettings: DesktopSettings | null = null;
 const updateCalls: Array<Partial<DesktopSettings>> = [];
 
 mock.module('@/stores/useConfigStore', () => ({
   useConfigStore: <T,>(selector: (state: ConfigState) => T): T => selector(configState),
+  selectIsModelMissingFromCatalog: () => false,
+  selectProvidersForDirectory: (state: ConfigState) => state.providers,
+  selectConfigAgentsForDirectory: () => [],
 }));
 mock.module('@/stores/useUIStore', () => ({
   useUIStore: <T,>(selector: (state: typeof settingsState) => T): T => selector(settingsState),
@@ -97,7 +110,10 @@ mock.module('@/lib/persistence', () => ({
 const opencodeModule = await import('@/lib/opencode/client');
 mock.module('@/lib/opencode/client', () => ({
   ...opencodeModule,
-  opencodeClient: { getConfig: async () => ({ warming: false }) },
+  opencodeClient: {
+    getConfig: async () => ({ warming: false }),
+    getFilesystemHomeInfo: async () => ({ home: '/home/me', chatsRoot: '/home/me/.config/openchamber/chats' }),
+  },
 }));
 mock.module('@/lib/i18n', () => ({
   useI18n: () => ({ t: (key: string) => key }),
@@ -111,21 +127,53 @@ mock.module('@/components/sections/agents/ModelSelector', () => ({
     providerId,
     modelId,
     onChange,
+    variant,
+    onVariantChange,
   }: {
     providerId: string;
     modelId: string;
     onChange: (providerId: string, modelId: string) => void;
-  }) => (
-    <button
-      type="button"
-      onClick={() => onChange(providerId, modelId === 'small' ? 'other' : modelId)}
-    >
-      {providerId}/{modelId}
-    </button>
-  ),
+    variant?: string;
+    onVariantChange?: (variant: string | undefined) => void;
+  }) => {
+    const provider = configState.providers.find((entry) => entry.id === providerId);
+    const model = provider?.models.find((entry) => entry.id === modelId);
+    const rawVariants = model?.variants;
+    const variantIds = Array.isArray(rawVariants)
+      ? rawVariants.map((entry) => entry.id)
+      : rawVariants
+        ? Object.keys(rawVariants)
+        : [];
+    const displayVariants = variant && !variantIds.includes(variant) ? [...variantIds, variant] : variantIds;
+    const formatVariant = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
+    return (
+      <div>
+        <button
+          type="button"
+          onClick={() => onChange(providerId, modelId === 'small' ? 'other' : modelId)}
+        >
+          {providerId}/{modelId}
+        </button>
+        {onVariantChange && displayVariants.length > 0 ? (
+          <div data-select-value={variant ?? '__default__'}>
+            {displayVariants.map((id) => (
+              <button key={id} type="button" onClick={() => onVariantChange(id)}>
+                {formatVariant(id)}
+              </button>
+            ))}
+            <button type="button" onClick={() => onVariantChange(undefined)}>
+              select-default
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
+  },
 }));
 mock.module('@/components/sections/commands/AgentSelector', () => ({
-  AgentSelector: () => <button type="button">agent</button>,
+  AgentSelector: ({ onChange }: { onChange: (agentName: string) => void }) => (
+    <button type="button" onClick={() => onChange('plan')}>agent</button>
+  ),
 }));
 mock.module('@/components/sections/shared/SettingsInfoHint', () => ({
   SettingsInfoHint: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
@@ -142,7 +190,6 @@ mock.module('@/components/sections/shared/SettingsSection', () => ({
   SettingsCheckboxRow: ({ children, label }: { children?: React.ReactNode; label?: React.ReactNode }) => (
     <div>{label}{children}</div>
   ),
-  SETTINGS_CUSTOM_TRIGGER_CLASS: '',
   SETTINGS_HELPER_CLASS: '',
   SETTINGS_SELECT_ROW_TRIGGER_CLASS: '',
   SETTINGS_OPTION_STACK_CLASS: '',
@@ -211,6 +258,71 @@ describe('DefaultsSettings', () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     windowInstance.close();
+  });
+
+  test('saves a Chats model without moving the composer selection', async () => {
+    const { ensureChatsRootDirectory } = await import('@/lib/chatDirectories');
+    await ensureChatsRootDirectory();
+    savedSettings = { defaultModel: 'sidecar/model', chatsDefaultModel: 'sidecar/chat', chatsDefaultVariant: 'high' };
+    const providerChanges: string[] = [];
+    const setProvider = configState.setProvider;
+    configState.setProvider = () => { providerChanges.push('set'); };
+    try {
+      await act(async () => {
+        root.render(<DefaultsSettings />);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const chatsModel = Array.from(host.querySelectorAll('button')).find((button) => button.textContent === 'sidecar/chat');
+      expect(chatsModel).toBeDefined();
+      await act(async () => {
+        chatsModel?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        await Promise.resolve();
+      });
+      expect(updateCalls).toEqual([{ chatsDefaultModel: 'sidecar/chat', chatsDefaultVariant: '' }]);
+      expect(providerChanges).toEqual([]);
+    } finally {
+      configState.setProvider = setProvider;
+    }
+  });
+
+  test('a New sessions edit leaves an open chat draft on its Chats defaults, and moves it when Chats is empty', async () => {
+    const changes: string[] = [];
+    const { setProvider, setAgent } = configState;
+    configState.setProvider = () => { changes.push('model'); };
+    configState.setAgent = () => { changes.push('agent'); };
+    sessionState.newSessionDraft = { open: true, target: 'chat' };
+    const editNewSessions = async () => {
+      await act(async () => {
+        root.render(<DefaultsSettings />);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const buttons = Array.from(host.querySelectorAll('button'));
+      for (const button of [buttons.find((b) => b.textContent === 'sidecar/model'), buttons.find((b) => b.textContent === 'agent')]) {
+        await act(async () => {
+          button?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+          await Promise.resolve();
+        });
+      }
+    };
+    try {
+      configState.chatsDefaultModel = 'sidecar/chat';
+      configState.chatsDefaultAgent = 'plan';
+      await editNewSessions();
+      expect(changes).toEqual([]);
+
+      configState.chatsDefaultModel = undefined;
+      configState.chatsDefaultAgent = undefined;
+      await editNewSessions();
+      expect(changes).toEqual(['model', 'agent']);
+    } finally {
+      configState.setProvider = setProvider;
+      configState.setAgent = setAgent;
+      configState.chatsDefaultModel = undefined;
+      configState.chatsDefaultAgent = undefined;
+      sessionState.newSessionDraft = undefined;
+    }
   });
 
   test('asks the small-model route for providers in the current directory', async () => {
@@ -328,7 +440,8 @@ describe('DefaultsSettings', () => {
     });
 
     const smallSelect = host.querySelector('[data-select-value="__default__"]');
-    const selectMedium = smallSelect?.querySelector<HTMLButtonElement>('button');
+    const selectMedium = Array.from(smallSelect?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+      .find((button) => button.textContent === 'Medium');
     expect(selectMedium).toBeTruthy();
     await act(async () => {
       selectMedium?.click();
@@ -400,7 +513,9 @@ describe('DefaultsSettings', () => {
     const walkthroughSelect = host.querySelector('[data-select-value="__default__"]');
     expect(walkthroughSelect).toBeTruthy();
     await act(async () => {
-      walkthroughSelect?.querySelector<HTMLButtonElement>('button')?.click();
+      Array.from(walkthroughSelect?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+        .find((button) => button.textContent === 'Medium')
+        ?.click();
       await Promise.resolve();
     });
     expect(updateCalls.some((call) => call.walkthroughModelVariant === 'medium')).toBe(true);

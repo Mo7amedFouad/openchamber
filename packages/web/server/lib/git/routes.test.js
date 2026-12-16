@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
 
 const gitLibraries = {
   getPathDiff: vi.fn(),
@@ -11,7 +12,7 @@ const gitLibraries = {
   getStatus: vi.fn(),
   createWorktree: vi.fn(),
   seedBranchTaskTitle: vi.fn(),
-  setWorktreeTaskTitle: vi.fn(),
+  setLinkedTaskTitle: vi.fn(),
   markGeneratedBranchName: vi.fn(),
   validateWorktreeCreate: vi.fn(),
   getWorktrees: vi.fn(),
@@ -34,6 +35,10 @@ const gitLibraries = {
   archiveWorktree: vi.fn(),
   listWorktreeArchives: vi.fn(),
   deleteWorktreeArchive: vi.fn(),
+  deleteBranch: vi.fn(),
+  inspectContributorCheckoutActions: vi.fn(),
+  listStashesWithActions: vi.fn(),
+  stashPop: vi.fn(),
 };
 
 vi.mock('./index.js', () => ({
@@ -47,7 +52,7 @@ vi.mock('./index.js', () => ({
   getStatus: gitLibraries.getStatus,
   createWorktree: gitLibraries.createWorktree,
   seedBranchTaskTitle: gitLibraries.seedBranchTaskTitle,
-  setWorktreeTaskTitle: gitLibraries.setWorktreeTaskTitle,
+  setLinkedTaskTitle: gitLibraries.setLinkedTaskTitle,
   markGeneratedBranchName: gitLibraries.markGeneratedBranchName,
   validateWorktreeCreate: gitLibraries.validateWorktreeCreate,
   getWorktrees: gitLibraries.getWorktrees,
@@ -70,6 +75,10 @@ vi.mock('./index.js', () => ({
   archiveWorktree: gitLibraries.archiveWorktree,
   listWorktreeArchives: gitLibraries.listWorktreeArchives,
   deleteWorktreeArchive: gitLibraries.deleteWorktreeArchive,
+  deleteBranch: gitLibraries.deleteBranch,
+  inspectContributorCheckoutActions: gitLibraries.inspectContributorCheckoutActions,
+  listStashesWithActions: gitLibraries.listStashesWithActions,
+  stashPop: gitLibraries.stashPop,
 }));
 
 const { registerGitRoutes } = await import('./routes.js');
@@ -89,7 +98,9 @@ const createRouteRegistry = () => {
         routes.set(`PUT ${routePath}`, handler);
       },
       delete(routePath, handler) {
-        routes.set(`DELETE ${routePath}`, handler);
+        for (const path of [routePath].flat()) {
+          routes.set(`DELETE ${path}`, (req, ...args) => handler({ path, ...req }, ...args));
+        }
       },
     },
     getRoute(method, routePath) {
@@ -122,25 +133,46 @@ const createMockResponse = () => {
   };
 };
 
+it('streams a complete non-repository status beside valid repository statuses', async () => {
+  const { app, getRoute } = createRouteRegistry();
+  registerGitRoutes(app);
+  gitLibraries.isGitRepository.mockImplementation(async directory => directory !== '/plain-folder');
+  const status = { current: 'main', tracking: null, ahead: 0, behind: 0, files: [], isClean: true };
+  gitLibraries.getStatus.mockResolvedValue(status);
+  // Resolve the route registry's lazy import before its concurrent workers.
+  await getRoute('GET', '/api/git/check')({ query: { directory: '/plain-folder' } }, createMockResponse());
+  gitLibraries.isGitRepository.mockClear();
+  const lines = [];
+  const response = Object.assign(new EventEmitter(), {
+    setHeader() {}, flushHeaders() {}, end() {},
+    write(line) { lines.push(JSON.parse(line)); return true; },
+  });
+  await getRoute('POST', '/api/git/status/batch')({ body: { directories: ['/plain-folder', '/repo'] } }, response);
+  expect(lines).toEqual([
+    { directory: '/plain-folder', isGitRepository: false, status: { ...status, current: '' } },
+    { directory: '/repo', isGitRepository: true, status },
+  ]);
+});
+
 describe('worktree title ownership', () => {
   it.each([[undefined, 'user'], ['user', 'user'], ['agent', 'agent']])('accepts %s ownership as %s', async (by, expected) => {
     const { app, getRoute } = createRouteRegistry();
     registerGitRoutes(app);
-    gitLibraries.setWorktreeTaskTitle.mockResolvedValueOnce({ title: 'Task', branch: 'fix/task', applied: true });
+    gitLibraries.setLinkedTaskTitle.mockResolvedValueOnce({ title: 'Task', branch: 'fix/task', applied: true });
     const response = createMockResponse();
     await getRoute('PUT', '/api/git/worktrees/title')({ query: { directory: '/wt' }, body: { title: 'Task', by } }, response);
     expect(response.statusCode).toBe(200);
-    expect(gitLibraries.setWorktreeTaskTitle).toHaveBeenLastCalledWith('/wt', { title: 'Task', by: expected });
+    expect(gitLibraries.setLinkedTaskTitle).toHaveBeenLastCalledWith('/wt', { title: 'Task', by: expected });
   });
 
   it('refuses unknown ownership', async () => {
     const { app, getRoute } = createRouteRegistry();
     registerGitRoutes(app);
     const response = createMockResponse();
-    const calls = gitLibraries.setWorktreeTaskTitle.mock.calls.length;
+    const calls = gitLibraries.setLinkedTaskTitle.mock.calls.length;
     await getRoute('PUT', '/api/git/worktrees/title')({ query: { directory: '/wt' }, body: { title: 'Task', by: 'unknown' } }, response);
     expect(response.statusCode).toBe(400);
-    expect(gitLibraries.setWorktreeTaskTitle.mock.calls.length).toBe(calls);
+    expect(gitLibraries.setLinkedTaskTitle.mock.calls.length).toBe(calls);
   });
 });
 
@@ -174,6 +206,38 @@ describe('git diff failures', () => {
       await getRoute('GET', `/api/git/${endpoint}`)({ query: { directory: '/repo', path: 'file.txt' } }, response);
       expect(response.statusCode).toBe(status);
       expect(response.body).toEqual({ code, error: 'Path unavailable' });
+    }
+  });
+});
+
+describe('stash routes', () => {
+  it('lists stashes with their hash-action availability', async () => {
+    const { app, getRoute } = createRouteRegistry();
+    registerGitRoutes(app);
+    const state = { stashes: [{ ref: 'stash@{0}', hash: 'a'.repeat(40), message: 'On main: one', relativeTime: 'now' }], hashActions: { available: false, reason: 'git-too-old', version: '2.33.0' } };
+    gitLibraries.listStashesWithActions.mockResolvedValueOnce(state);
+    const response = createMockResponse();
+
+    await getRoute('GET', '/api/git/stashes')({ query: { directory: '/repo' } }, response);
+
+    expect(gitLibraries.listStashesWithActions).toHaveBeenCalledWith('/repo');
+    expect(response.body).toEqual(state);
+  });
+
+  it('reports when a pop applied the changes before its drop failed', async () => {
+    const { app, getRoute } = createRouteRegistry();
+    registerGitRoutes(app);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const [error, applied] of [[Object.assign(new Error('dropping failed'), { applied: true }), true], [new Error('apply failed'), false]]) {
+        gitLibraries.stashPop.mockRejectedValueOnce(error);
+        const response = createMockResponse();
+        await getRoute('POST', '/api/git/stash/pop')({ query: { directory: '/repo' }, body: { ref: 'a'.repeat(40) } }, response);
+        expect(response.statusCode).toBe(500);
+        expect(response.body).toEqual({ error: error.message, applied });
+      }
+    } finally {
+      log.mockRestore();
     }
   });
 });
@@ -516,6 +580,26 @@ describe('contributor worktree authority', () => {
     gitLibraries.validateWorktreeCreate.mockReset();
     gitLibraries.validateWorktreeCreate.mockResolvedValue({ ok: true, errors: [] });
     gitLibraries.createWorktree.mockResolvedValue({ path: '/repo-pr-42' });
+  });
+
+  it('answers a stored source SHA that is not a string as a changed checkout without deciding trust', async () => {
+    const record = {
+      repositoryId: 'repo_one', revision: 4,
+      provenance: { kind: 'contributor-fork', sourceSha: ['a'.repeat(40)], setupCommand: '' },
+    };
+    const decideCheckoutTrust = vi.fn();
+    const { app, getRoute } = createRouteRegistry();
+    registerGitRoutes(app, {
+      contributorProvenance: { read: vi.fn(async () => record) },
+      networkOperations: { decideCheckoutTrust },
+    });
+    for (const [method, body] of [['GET', undefined], ['POST', { digest: 'digest', decision: 'run' }]]) {
+      const response = createMockResponse();
+      await getRoute(method, '/api/git/worktrees/checkout-trust')({ query: { directory: '/repo' }, body }, response);
+      expect(response.statusCode).toBe(409);
+      expect(response.body).toEqual({ error: 'Git repository configuration changed', code: 'STALE_CONFIG' });
+    }
+    expect(decideCheckoutTrust).not.toHaveBeenCalled();
   });
 
   it('uses only a server-resolved endpoint and managed transfer', async () => {
@@ -1075,6 +1159,10 @@ describe('git worktree removal instance disposal', () => {
       directory: '/repo/wt',
       deleteLocalBranch: false,
       disposeInstance: undefined,
+      isContributorCheckout: undefined,
+      keepUncommittedChanges: true,
+      registeredOnly: false,
+      teardownCommand: undefined,
     }, { bootstrapStore: worktreeBootstrapStore });
   });
 });
@@ -1099,10 +1187,12 @@ describe('git routes status discovery', () => {
     expect(response.statusCode).toBe(200);
     expect(response.body).toEqual({
       isGitRepository: false,
-      files: [],
-      branch: null,
+      current: '',
+      tracking: null,
       ahead: 0,
       behind: 0,
+      files: [],
+      isClean: true,
     });
     expect(gitLibraries.getStatus).not.toHaveBeenCalled();
   });
@@ -1537,7 +1627,7 @@ describe('batched project reads', () => {
     expect(response.statusCode).toBe(200);
     expect(response.body).toEqual({ projects: [
       { directory: '/repo-a', isGitRepository: true, status: { isGitRepository: true, branch: 'b-/repo-a', files: [], ahead: 0, behind: 0 }, root: '/repo-a/root' },
-      { directory: '/plain', isGitRepository: false, status: { isGitRepository: false, files: [], branch: null, ahead: 0, behind: 0 }, root: null },
+      { directory: '/plain', isGitRepository: false, status: { isGitRepository: false, current: '', tracking: null, ahead: 0, behind: 0, files: [], isClean: true }, root: null },
       { directory: '/repo-b', isGitRepository: true, status: { isGitRepository: true, branch: 'b-/repo-b', files: [], ahead: 0, behind: 0 }, root: '/repo-b/root' },
     ] });
     expect(gitLibraries.getStatus).toHaveBeenCalledWith('/repo-a');
@@ -1671,5 +1761,36 @@ describe('batched project reads', () => {
     await getRoute('POST', '/api/git/project-worktrees')({ body: { directories: ['/repo-a'] } }, response);
 
     expect(gitLibraries.observeWorktreeTopology).not.toHaveBeenCalled();
+  });
+});
+describe('branch deletion errors', () => {
+  it('reports an invalid branch name as a client error', async () => {
+    gitLibraries.deleteBranch.mockRejectedValueOnce(Object.assign(new Error('Invalid branch name'), { statusCode: 400 }));
+    const { app, getRoute } = createRouteRegistry();
+    registerGitRoutes(app);
+    const response = createMockResponse();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await getRoute('DELETE', '/api/git/branches')({ query: { directory: '/repo' }, body: { branch: '-D' } }, response);
+      expect(response.statusCode).toBe(400);
+      expect(response.body).toEqual({ error: 'Invalid branch name' });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('keeps a branch-name check that could not run as a server error', async () => {
+    gitLibraries.deleteBranch.mockRejectedValueOnce(new Error('Git did not answer'));
+    const { app, getRoute } = createRouteRegistry();
+    registerGitRoutes(app);
+    const response = createMockResponse();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await getRoute('DELETE', '/api/git/branches')({ query: { directory: '/repo' }, body: { branch: 'feature' } }, response);
+      expect(response.statusCode).toBe(500);
+      expect(response.body).toEqual({ error: 'Git did not answer' });
+    } finally {
+      log.mockRestore();
+    }
   });
 });

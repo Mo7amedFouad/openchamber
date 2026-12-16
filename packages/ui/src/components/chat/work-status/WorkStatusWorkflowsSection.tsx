@@ -1,13 +1,12 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
-import { useWorkflowRunAction, workflowAgentLook, workflowRunLook } from '@/components/chat/workflows/workflowRunPresentation';
+import { useWorkflowAgentWait, useWorkflowRunAction, workflowAgentLook, workflowRunLook } from '@/components/chat/workflows/workflowRunPresentation';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
-import { groupWorkflowAgentsByPhase, isWorkflowRunOpen, type WorkflowAgent, type WorkflowRun } from '@/lib/workflows/model';
+import { canResumeWorkflowRun, groupWorkflowAgentsByPhase, isWorkflowRunOpen, type WorkflowAgent, type WorkflowRun } from '@/lib/workflows/model';
 import { openWorkflowRunInPanel } from '@/lib/workflows/panel';
 import { useSessionWorkflowRuns } from '@/lib/workflows/store';
-import { useUIStore } from '@/stores/useUIStore';
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusRowAction, WorkStatusValue } from './WorkStatusPrimitives';
 import { useReportWorkStatusPresence } from './presenceContext';
 import { useOpenChildSession } from './useOpenChildSession';
@@ -21,35 +20,45 @@ type Props = {
 const SECTION_ID = 'workflows';
 
 const StateGlyph: React.FC<{ icon: React.ComponentProps<typeof Icon>['name']; color?: string }> = ({ icon, color }) => (
-  // Centred in the panel's 14px icon slot, like the Subagents rows.
-  <span className="flex size-3.5 shrink-0 items-center justify-center">
+  <span className="flex size-[0.8125rem] shrink-0 items-center justify-center">
     <Icon name={icon} className="size-3" style={color ? { color } : undefined} />
   </span>
 );
 
-/** Where a running run is, for its one-line row: the phase and how many of its agents finished. */
+const AgentStatusRow: React.FC<{ agent: WorkflowAgent; onOpen: (() => void) | undefined }> = ({ agent, onOpen }) => {
+  const { t } = useI18n();
+  const wait = useWorkflowAgentWait(agent.sessionId);
+  const look = workflowAgentLook(agent.state, wait);
+  return (
+    <WorkStatusRow
+      className="ps-8"
+      leading={<StateGlyph icon={look.icon} color={look.color} />}
+      label={agent.label}
+      labelDir="auto"
+      tooltip={agent.error ?? agent.preview}
+      onClick={onOpen}
+      ariaLabel={[t('chat.workStatus.workflow.openAgent', { name: agent.label }), t(look.labelKey)].join('. ')}
+      value={wait || agent.state === 'failed' || agent.replayed ? (
+        <WorkStatusValue tone={wait ? 'warning' : agent.state === 'failed' ? 'error' : 'muted'}>
+          {wait || agent.state === 'failed' ? t(look.labelKey) : t('chat.workflow.agent.reused')}
+        </WorkStatusValue>
+      ) : null}
+    />
+  );
+};
+
 const runProgress = (run: WorkflowRun): string | null => {
   const phase = groupWorkflowAgentsByPhase(run).find((group) => group.title === run.currentPhase && group.agents.length > 0);
   if (!phase) return null;
   return `${phase.title ?? ''} ${phase.done}/${phase.agents.length}`.trim();
 };
 
-/**
- * The workflow runs this session proposed, each with its state and the one
- * action that fits it. Where the context panel exists (desktop, web) a run is
- * one row that opens it in the Workflows panel, which shows its agents, log
- * and result. On the phone, which has no panel, a run unfolds into its phases
- * and agents here, and the agents open like subagents. A run's agents are left
- * out of the Subagents section, so each session shows in one place.
- */
 export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directory }) => {
   const { t } = useI18n();
   const runs = useSessionWorkflowRuns(sessionId);
   const openChildSession = useOpenChildSession(directory);
   const { pending, act } = useWorkflowRunAction();
-  const isMobile = useUIStore((state) => state.isMobile);
-  const panelAvailable = !isMobile && !isVSCodeRuntime();
-  // Open runs show their phases; a finished one folds to its row until asked.
+  const panelAvailable = !isVSCodeRuntime();
   const [toggled, setToggled] = React.useState<ReadonlySet<string>>(() => new Set());
 
   useReportWorkStatusPresence('workflows', runs.length > 0);
@@ -83,13 +92,14 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
                 ariaLabel={[t('chat.workStatus.workflow.openRun', { name: run.name }), t(look.labelKey)].join('. ')}
                 value={run.state === 'awaiting-approval' ? (
                   <>
-                    <WorkStatusRowAction tone="info" disabled={busy} onClick={() => act(run.id, 'approve')}>{t('chat.workflow.action.run')}</WorkStatusRowAction>
-                    <WorkStatusRowAction disabled={busy} onClick={() => act(run.id, 'decline')}>{t('chat.workflow.action.decline')}</WorkStatusRowAction>
+                    <WorkStatusRowAction tone="info" disabled={busy} onClick={() => act(run, 'approve')}>{t('chat.workflow.action.run')}</WorkStatusRowAction>
+                    <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'decline')}>{t('chat.workflow.action.decline')}</WorkStatusRowAction>
                   </>
-                ) : run.state === 'failed' || run.state === 'stopped' ? (
-                  <WorkStatusRowAction disabled={busy} onClick={() => act(run.id, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>
+                ) : canResumeWorkflowRun(run) ? (
+                  <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>
+                ) : run.state === 'waiting' ? (
+                  <WorkStatusValue tone="warning">{t(look.labelKey)}</WorkStatusValue>
                 ) : progress ? (
-                  // The icon carries the state, as in Subagents; a running run adds where it is.
                   <WorkStatusValue tone="muted">{progress}</WorkStatusValue>
                 ) : null}
               />
@@ -112,41 +122,18 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
     if (run.state === 'awaiting-approval') {
       return (
         <>
-          <WorkStatusRowAction tone="info" disabled={busy} onClick={() => act(run.id, 'approve')}>{t('chat.workflow.action.run')}</WorkStatusRowAction>
-          <WorkStatusRowAction disabled={busy} onClick={() => act(run.id, 'decline')}>{t('chat.workflow.action.decline')}</WorkStatusRowAction>
+          <WorkStatusRowAction tone="info" disabled={busy} onClick={() => act(run, 'approve')}>{t('chat.workflow.action.run')}</WorkStatusRowAction>
+          <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'decline')}>{t('chat.workflow.action.decline')}</WorkStatusRowAction>
         </>
       );
     }
-    if (run.state === 'running') {
-      return <WorkStatusRowAction disabled={busy} onClick={() => act(run.id, 'stop')}>{t('chat.workflow.action.stop')}</WorkStatusRowAction>;
+    if (run.state === 'running' || run.state === 'waiting') {
+      return <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'stop')}>{t('chat.workflow.action.stop')}</WorkStatusRowAction>;
     }
-    if (run.state === 'failed' || run.state === 'stopped') {
-      return <WorkStatusRowAction disabled={busy} onClick={() => act(run.id, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>;
+    if (canResumeWorkflowRun(run)) {
+      return <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>;
     }
-    // A finished run's icon says how it ended, as a subagent's does.
     return null;
-  };
-
-  const agentRow = (agent: WorkflowAgent) => {
-    const look = workflowAgentLook(agent.state);
-    const sessionOf = agent.sessionId;
-    return (
-      <WorkStatusRow
-        key={agent.key}
-        className="ps-8"
-        leading={<StateGlyph icon={look.icon} color={look.color} />}
-        label={agent.label}
-        labelDir="auto"
-        tooltip={agent.error ?? agent.preview}
-        onClick={sessionOf ? () => openChildSession(sessionOf, agent.label) : undefined}
-        ariaLabel={[t('chat.workStatus.workflow.openAgent', { name: agent.label }), t(look.labelKey)].join('. ')}
-        value={agent.state === 'failed' || agent.replayed ? (
-          <WorkStatusValue tone={agent.state === 'failed' ? 'error' : 'muted'}>
-            {agent.state === 'failed' ? t(look.labelKey) : t('chat.workflow.agent.reused')}
-          </WorkStatusValue>
-        ) : null}
-      />
-    );
   };
 
   return (
@@ -182,7 +169,10 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
                       <WorkStatusValue tone="muted">{`${phase.done}/${phase.agents.length}`}</WorkStatusValue>
                     ) : null}
                   />
-                  {phase.agents.map(agentRow)}
+                  {phase.agents.map((agent) => {
+                    const sessionOf = agent.sessionId;
+                    return <AgentStatusRow key={agent.key} agent={agent} onOpen={sessionOf ? () => openChildSession(sessionOf, agent.label, agent.directory) : undefined} />;
+                  })}
                 </React.Fragment>
               )) : null}
             </React.Fragment>

@@ -6,6 +6,7 @@ import {
   getDesktopLaunchAtLogin,
   getDesktopMiniChatGlobalShortcut,
   getDesktopMinimizeToTray,
+  isDesktopKeepAwakeMode,
   isDesktopLocalOriginActive,
   isDesktopShell,
   restartDesktopApp,
@@ -13,35 +14,48 @@ import {
   setDesktopLaunchAtLogin,
   setDesktopMiniChatGlobalShortcut,
   setDesktopMinimizeToTray,
+  DESKTOP_KEEP_AWAKE_MODES,
+  type DesktopKeepAwakeMode,
 } from '@/lib/desktop';
-import { useI18n } from '@/lib/i18n';
-import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useI18n, type I18nKey } from '@/lib/i18n';
+import { isDesktopServerServiceActive } from '@/lib/desktopServerService';
+import { useDesktopServerService } from '@/hooks/useDesktopServerService';
+import { loadDesktopSettings, reportSettingsSaveState, updateDesktopSettings } from '@/lib/persistence';
 import { formatShortcutForDisplay, getCustomizableShortcutActions, UNASSIGNED_SHORTCUT } from '@/lib/shortcuts';
 import {
   SettingsSection,
   SettingsCheckboxRow,
   SettingsFieldRow,
+  SETTINGS_HELPER_CLASS,
   SETTINGS_OPTION_STACK_CLASS,
+  SETTINGS_SELECT_ROW_TRIGGER_CLASS,
 } from '@/components/sections/shared/SettingsSection';
 import { useUIStore } from '@/stores/useUIStore';
 
 import { DesktopQuakeModeSettings } from './DesktopQuakeModeSettings';
+import { DesktopServerSection } from './DesktopServerSettings';
 import { saveDesktopRestartDrafts, useDesktopRestartDrafts } from './desktopRestartDrafts';
 import { ShortcutRecordingDialog } from './ShortcutRecordingDialog';
 import { useDesktopQuakeMode } from './useDesktopQuakeMode';
+
+const KEEP_AWAKE_MODE_LABEL_KEYS = {
+  off: 'settings.mobileApp.keepScreenAwake.option.off',
+  working: 'settings.mobileApp.keepScreenAwake.option.working',
+  plugged: 'settings.openchamber.desktopNetwork.option.keepAwakePlugged',
+  'working-or-plugged': 'settings.openchamber.desktopNetwork.option.keepAwakeWorkingOrPlugged',
+  always: 'settings.mobileApp.keepScreenAwake.option.always',
+} as const satisfies Record<DesktopKeepAwakeMode, I18nKey>;
 
 const SettingsErrorLine: React.FC<{ message: string | null }> = ({ message }) => (
   message ? <p className="typography-micro text-[var(--status-error)]">{message}</p> : null
 );
 
-/**
- * The desktop shell itself: how the app starts and lives on the system (login
- * item, menu bar, tray, keep awake), and the system-wide shortcuts that bring
- * it up from any app (Mini Chat, Quake Mode). Network access is its own
- * section, `DesktopNetworkSettings`.
- */
 export const DesktopAppSettings: React.FC = () => {
   const { t } = useI18n();
+  const serverSectionShown = isDesktopServerServiceActive();
+  const serverService = useDesktopServerService(serverSectionShown);
+  const loginStartsOnlyServer = serverService.status?.keepRunning === true && serverService.status.blockedReason === null;
   const isLocalDesktop = isDesktopShell() && isDesktopLocalOriginActive();
   const isMacDesktop = isLocalDesktop
     && typeof window !== 'undefined'
@@ -49,6 +63,11 @@ export const DesktopAppSettings: React.FC = () => {
   const isLinuxDesktop = isLocalDesktop
     && typeof window !== 'undefined'
     && window.__OPENCHAMBER_PLATFORM__ === 'linux';
+  const dockBadgeSupported = isDesktopShell()
+    && typeof window !== 'undefined'
+    && window.__OPENCHAMBER_PLATFORM__ === 'darwin';
+  const dockBadgeEnabled = useUIStore((state) => state.dockBadgeEnabled);
+  const setDockBadgeEnabled = useUIStore((state) => state.setDockBadgeEnabled);
   const [isLoading, setIsLoading] = React.useState(true);
   const [isSaving, setIsSaving] = React.useState(false);
   const [launchAtLoginSupported, setLaunchAtLoginSupported] = React.useState(false);
@@ -57,37 +76,15 @@ export const DesktopAppSettings: React.FC = () => {
   const [minimizeToTraySupported, setMinimizeToTraySupported] = React.useState(false);
   const [minimizeToTrayEnabled, setMinimizeToTrayEnabled] = React.useState(false);
   const [isSavingMinimizeToTray, setIsSavingMinimizeToTray] = React.useState(false);
-  // The menu bar icon and the Linux window frame apply on the next launch, so
-  // they stay drafts until "Save + restart".
   const [savedMacMenuBarEnabled, setSavedMacMenuBarEnabled] = React.useState(true);
   const [draftMacMenuBarEnabled, setDraftMacMenuBarEnabled] = React.useState(true);
   const [savedLinuxNativeFrame, setSavedLinuxNativeFrame] = React.useState(false);
   const [draftLinuxNativeFrame, setDraftLinuxNativeFrame] = React.useState(false);
   const [keepAwakeSupported, setKeepAwakeSupported] = React.useState(false);
-  const [keepAwakeEnabled, setKeepAwakeEnabled] = React.useState(false);
+  const [supportsPowerSource, setSupportsPowerSource] = React.useState(false);
+  const [keepAwakeMode, setKeepAwakeMode] = React.useState<DesktopKeepAwakeMode>('off');
   const [isSavingKeepAwake, setIsSavingKeepAwake] = React.useState(false);
-  const [miniChatGlobalShortcutSupported, setMiniChatGlobalShortcutSupported] = React.useState(false);
-  const [miniChatGlobalShortcutCombo, setMiniChatGlobalShortcutCombo] = React.useState<string | null>(null);
-  const [miniChatGlobalShortcutActive, setMiniChatGlobalShortcutActive] = React.useState(false);
-  const [isSavingMiniChatGlobalShortcut, setIsSavingMiniChatGlobalShortcut] = React.useState(false);
-  const [editingMiniChatGlobalShortcut, setEditingMiniChatGlobalShortcut] = React.useState(false);
-  const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
-  const setShortcutOverride = useUIStore((state) => state.setShortcutOverride);
-  const miniChatGlobalShortcutAction = React.useMemo(
-    () => getCustomizableShortcutActions().find((action) => action.id === 'mini_chat_global') ?? null,
-    [],
-  );
-  // Each section shows the failures of its own controls.
   const [appError, setAppError] = React.useState<string | null>(null);
-  const [quickAccessError, setQuickAccessError] = React.useState<string | null>(null);
-  const quake = useDesktopQuakeMode(isLocalDesktop, setQuickAccessError);
-  const { release: releaseQuakeShortcut } = quake;
-  // Recording the Quake combo offers a replace instead of a silent collision
-  // the main process would then refuse to register.
-  const miniChatRecorderOverrides = React.useMemo(
-    () => (quake.combo ? { ...shortcutOverrides, quake_mode_global: quake.combo } : shortcutOverrides),
-    [quake.combo, shortcutOverrides],
-  );
 
   React.useEffect(() => {
     if (!isLocalDesktop || (!isMacDesktop && !isLinuxDesktop)) {
@@ -183,29 +180,8 @@ export const DesktopAppSettings: React.FC = () => {
         return;
       }
       setKeepAwakeSupported(status?.supported === true);
-      setKeepAwakeEnabled(status?.enabled === true);
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isLocalDesktop]);
-
-  React.useEffect(() => {
-    if (!isLocalDesktop) {
-      setMiniChatGlobalShortcutSupported(false);
-      return;
-    }
-
-    let cancelled = false;
-    void (async () => {
-      const status = await getDesktopMiniChatGlobalShortcut();
-      if (cancelled) {
-        return;
-      }
-      setMiniChatGlobalShortcutSupported(status?.supported === true);
-      setMiniChatGlobalShortcutCombo(status?.combo ?? null);
-      setMiniChatGlobalShortcutActive(status?.active === true);
+      setSupportsPowerSource(status?.supportsPowerSource === true);
+      setKeepAwakeMode(status?.mode ?? 'off');
     })();
 
     return () => {
@@ -216,11 +192,8 @@ export const DesktopAppSettings: React.FC = () => {
   const restartDraftsDirty = draftMacMenuBarEnabled !== savedMacMenuBarEnabled
     || draftLinuxNativeFrame !== savedLinuxNativeFrame;
   const setRestartDraft = useDesktopRestartDrafts((state) => state.setDraft);
-  const hasPendingRestart = useDesktopRestartDrafts((state) => Boolean(state.patches.app || state.patches.network));
   const restartBlocked = useDesktopRestartDrafts((state) => Boolean(state.blocked.network));
 
-  // Publishes this section's pending changes, so a restart from the network
-  // section saves them too.
   React.useEffect(() => {
     setRestartDraft('app', restartDraftsDirty ? {
       ...(draftMacMenuBarEnabled !== savedMacMenuBarEnabled ? { desktopMacMenuBarEnabled: draftMacMenuBarEnabled } : {}),
@@ -280,32 +253,238 @@ export const DesktopAppSettings: React.FC = () => {
     }
   }, [isSavingMinimizeToTray, minimizeToTrayEnabled, minimizeToTraySupported, t]);
 
-  const handleKeepAwakeToggle = React.useCallback(async () => {
-    if (!keepAwakeSupported || isSavingKeepAwake) {
+  const handleKeepAwakeModeChange = React.useCallback(async (nextMode: DesktopKeepAwakeMode) => {
+    if (!keepAwakeSupported || isSavingKeepAwake || nextMode === keepAwakeMode) {
       return;
     }
 
-    const nextValue = !keepAwakeEnabled;
-    setKeepAwakeEnabled(nextValue);
+    const previousMode = keepAwakeMode;
+    setKeepAwakeMode(nextMode);
     setIsSavingKeepAwake(true);
     setAppError(null);
+    reportSettingsSaveState('saving');
 
     try {
-      const status = await setDesktopKeepAwake(nextValue);
-      if (!status?.supported) {
+      const status = await setDesktopKeepAwake(nextMode);
+      if (!status) {
+        throw new Error(t('settings.openchamber.desktopNetwork.error.keepAwakeSaveFailed'));
+      }
+      if (!status.supported) {
         throw new Error(t('settings.openchamber.desktopNetwork.error.keepAwakeUnsupported'));
       }
-      setKeepAwakeEnabled(status.enabled);
+      setKeepAwakeMode(status.mode);
+      reportSettingsSaveState('saved');
     } catch (cause) {
-      setKeepAwakeEnabled(!nextValue);
+      setKeepAwakeMode(previousMode);
+      reportSettingsSaveState('error');
       setAppError(cause instanceof Error ? cause.message : t('settings.openchamber.desktopNetwork.error.keepAwakeSaveFailed'));
     } finally {
       setIsSavingKeepAwake(false);
     }
-  }, [isSavingKeepAwake, keepAwakeEnabled, keepAwakeSupported, t]);
+  }, [isSavingKeepAwake, keepAwakeMode, keepAwakeSupported, t]);
 
-  // Resolves true only when the combo was stored, so callers can tie other
-  // changes to a successful save.
+  const handleSaveAndRestart = React.useCallback(async () => {
+    setIsSaving(true);
+    setAppError(null);
+
+    try {
+      if (!await saveDesktopRestartDrafts()) {
+        throw new Error(t('settings.openchamber.desktopNetwork.error.saveFailed'));
+      }
+      setSavedMacMenuBarEnabled(draftMacMenuBarEnabled);
+      setSavedLinuxNativeFrame(draftLinuxNativeFrame);
+
+      const restarted = await restartDesktopApp();
+      if (!restarted) {
+        throw new Error(t('settings.openchamber.desktopNetwork.error.savedRestartFailed'));
+      }
+    } catch (cause) {
+      setAppError(cause instanceof Error ? cause.message : t('settings.openchamber.desktopNetwork.error.saveFailed'));
+      setIsSaving(false);
+    }
+  }, [draftLinuxNativeFrame, draftMacMenuBarEnabled, t]);
+
+  const launchAtLoginRow = launchAtLoginSupported ? (
+    <SettingsCheckboxRow
+      settingsItem="sessions.desktop-launch-at-login"
+      checked={launchAtLoginEnabled}
+      onChange={(checked) => {
+        if (checked === launchAtLoginEnabled) return;
+        void handleLaunchAtLoginToggle();
+      }}
+      disabled={isSavingLaunchAtLogin}
+      label={t('settings.openchamber.desktopNetwork.field.launchAtLogin')}
+      info={t(loginStartsOnlyServer ? 'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription' : 'settings.openchamber.desktopNetwork.field.launchAtLoginDescription')}
+      ariaLabel={t('settings.openchamber.desktopNetwork.field.launchAtLoginAria')}
+    />
+  ) : null;
+
+  const restartPending = (
+    <div className="flex flex-wrap items-center gap-2 pt-1">
+      <span className={SETTINGS_HELPER_CLASS}>{t('settings.desktopApp.restartPending')}</span>
+      <Button
+        type="button"
+        size="xs"
+        onClick={handleSaveAndRestart}
+        disabled={isSaving || restartBlocked}
+        className="!font-normal"
+      >
+        {isSaving ? t('settings.common.actions.saving') : t('settings.desktopApp.restartNow')}
+      </Button>
+    </div>
+  );
+
+  const hasDesktopAppCheckboxes = (!serverSectionShown && launchAtLoginSupported) || isMacDesktop || isLinuxDesktop || minimizeToTraySupported || dockBadgeSupported;
+  const hasDesktopAppRows = keepAwakeSupported || hasDesktopAppCheckboxes;
+
+  return (
+    <>
+      {serverSectionShown ? <DesktopServerSection service={serverService} launchAtLogin={launchAtLoginRow} /> : null}
+      {hasDesktopAppRows ? (
+        <SettingsSection title={t('settings.layout.general.desktopApp.title')} contentClassName="space-y-3">
+          {keepAwakeSupported ? (
+            <SettingsFieldRow
+              settingsItem="sessions.desktop-keep-awake"
+              label={t('settings.openchamber.desktopNetwork.field.keepAwake')}
+              info={t('settings.openchamber.desktopNetwork.field.keepAwakeDescription')}
+            >
+              <Select<DesktopKeepAwakeMode>
+                value={keepAwakeMode}
+                onValueChange={(value) => {
+                  if (isDesktopKeepAwakeMode(value)) {
+                    void handleKeepAwakeModeChange(value);
+                  }
+                }}
+                disabled={isSavingKeepAwake}
+              >
+                <SelectTrigger
+                  aria-label={t('settings.openchamber.desktopNetwork.field.keepAwakeAria')}
+                  className={SETTINGS_SELECT_ROW_TRIGGER_CLASS}
+                >
+                  <SelectValue>
+                    {t(KEEP_AWAKE_MODE_LABEL_KEYS[keepAwakeMode])}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent align="end">
+                  {DESKTOP_KEEP_AWAKE_MODES.filter((mode) => supportsPowerSource || (mode !== 'plugged' && mode !== 'working-or-plugged')).map((mode) => (
+                    <SelectItem key={mode} value={mode}>
+                      {t(KEEP_AWAKE_MODE_LABEL_KEYS[mode])}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </SettingsFieldRow>
+          ) : null}
+
+          {hasDesktopAppCheckboxes ? (
+            <div className={SETTINGS_OPTION_STACK_CLASS}>
+              {serverSectionShown ? null : launchAtLoginRow}
+
+              {minimizeToTraySupported ? (
+                <SettingsCheckboxRow
+                  settingsItem="sessions.desktop-minimize-to-tray"
+                  checked={minimizeToTrayEnabled}
+                  onChange={(checked) => {
+                    if (checked === minimizeToTrayEnabled) return;
+                    void handleMinimizeToTrayToggle();
+                  }}
+                  disabled={isSavingMinimizeToTray}
+                  label={t('settings.openchamber.desktopNetwork.field.minimizeToTray')}
+                  info={t('settings.openchamber.desktopNetwork.field.minimizeToTrayDescription')}
+                  ariaLabel={t('settings.openchamber.desktopNetwork.field.minimizeToTrayAria')}
+                />
+              ) : null}
+
+              {dockBadgeSupported ? (
+                <SettingsCheckboxRow
+                  settingsItem="appearance.dock-badge"
+                  checked={dockBadgeEnabled}
+                  onChange={setDockBadgeEnabled}
+                  label={t('settings.openchamber.visual.field.dockBadge')}
+                  info={t('settings.openchamber.visual.field.dockBadgeHint')}
+                  ariaLabel={t('settings.openchamber.visual.field.dockBadge')}
+                />
+              ) : null}
+
+              {isMacDesktop ? (
+                <SettingsCheckboxRow
+                  settingsItem="sessions.desktop-mac-menu-bar"
+                  checked={draftMacMenuBarEnabled}
+                  onChange={setDraftMacMenuBarEnabled}
+                  disabled={isLoading || isSaving}
+                  label={t('settings.openchamber.desktopNetwork.field.macMenuBar')}
+                  info={t('settings.openchamber.desktopNetwork.field.macMenuBarDescription')}
+                  ariaLabel={t('settings.openchamber.desktopNetwork.field.macMenuBarAria')}
+                  footer={isSaving || draftMacMenuBarEnabled !== savedMacMenuBarEnabled ? restartPending : undefined}
+                />
+              ) : null}
+
+              {isLinuxDesktop ? (
+                <SettingsCheckboxRow
+                  settingsItem="sessions.desktop-linux-native-frame"
+                  checked={draftLinuxNativeFrame}
+                  onChange={setDraftLinuxNativeFrame}
+                  disabled={isLoading || isSaving}
+                  label={t('settings.openchamber.desktopNetwork.field.linuxNativeFrame')}
+                  info={t('settings.openchamber.desktopNetwork.field.linuxNativeFrameDescription')}
+                  ariaLabel={t('settings.openchamber.desktopNetwork.field.linuxNativeFrame')}
+                  footer={isSaving || draftLinuxNativeFrame !== savedLinuxNativeFrame ? restartPending : undefined}
+                />
+              ) : null}
+            </div>
+          ) : null}
+
+          <SettingsErrorLine message={appError} />
+        </SettingsSection>
+      ) : null}
+    </>
+  );
+};
+
+export const DesktopQuickAccessSettings: React.FC = () => {
+  const { t } = useI18n();
+  const isLocalDesktop = isDesktopShell() && isDesktopLocalOriginActive();
+  const [miniChatGlobalShortcutSupported, setMiniChatGlobalShortcutSupported] = React.useState(false);
+  const [miniChatGlobalShortcutCombo, setMiniChatGlobalShortcutCombo] = React.useState<string | null>(null);
+  const [miniChatGlobalShortcutActive, setMiniChatGlobalShortcutActive] = React.useState(false);
+  const [isSavingMiniChatGlobalShortcut, setIsSavingMiniChatGlobalShortcut] = React.useState(false);
+  const [editingMiniChatGlobalShortcut, setEditingMiniChatGlobalShortcut] = React.useState(false);
+  const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
+  const setShortcutOverride = useUIStore((state) => state.setShortcutOverride);
+  const miniChatGlobalShortcutAction = React.useMemo(
+    () => getCustomizableShortcutActions().find((action) => action.id === 'mini_chat_global') ?? null,
+    [],
+  );
+  const [quickAccessError, setQuickAccessError] = React.useState<string | null>(null);
+  const quake = useDesktopQuakeMode(isLocalDesktop, setQuickAccessError);
+  const { release: releaseQuakeShortcut } = quake;
+  const miniChatRecorderOverrides = React.useMemo(
+    () => (quake.combo ? { ...shortcutOverrides, quake_mode_global: quake.combo } : shortcutOverrides),
+    [quake.combo, shortcutOverrides],
+  );
+
+  React.useEffect(() => {
+    if (!isLocalDesktop) {
+      setMiniChatGlobalShortcutSupported(false);
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      const status = await getDesktopMiniChatGlobalShortcut();
+      if (cancelled) {
+        return;
+      }
+      setMiniChatGlobalShortcutSupported(status?.supported === true);
+      setMiniChatGlobalShortcutCombo(status?.combo ?? null);
+      setMiniChatGlobalShortcutActive(status?.active === true);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isLocalDesktop]);
+
   const handleMiniChatGlobalShortcutSave = React.useCallback(async (combo: string | null): Promise<boolean> => {
     if (!miniChatGlobalShortcutSupported || isSavingMiniChatGlobalShortcut) {
       return false;
@@ -334,10 +513,6 @@ export const DesktopAppSettings: React.FC = () => {
     }
   }, [isSavingMiniChatGlobalShortcut, miniChatGlobalShortcutSupported, t]);
 
-  // Mirrors the in-app shortcut save flow: when the recorded combo collides
-  // with a customizable in-app action, free that binding so the global
-  // shortcut owns the combo (both would otherwise fire simultaneously). The
-  // in-app binding is released only after the global combo was stored.
   const handleMiniChatGlobalRecorderSave = React.useCallback((
     _actionId: string,
     combo: string,
@@ -362,199 +537,77 @@ export const DesktopAppSettings: React.FC = () => {
     });
   }, []);
 
-  const handleSaveAndRestart = React.useCallback(async () => {
-    setIsSaving(true);
-    setAppError(null);
-
-    try {
-      // Saves the network section's pending changes as well: the restart
-      // would drop them otherwise.
-      if (!await saveDesktopRestartDrafts()) {
-        throw new Error(t('settings.openchamber.desktopNetwork.error.saveFailed'));
-      }
-      setSavedMacMenuBarEnabled(draftMacMenuBarEnabled);
-      setSavedLinuxNativeFrame(draftLinuxNativeFrame);
-
-      const restarted = await restartDesktopApp();
-      if (!restarted) {
-        throw new Error(t('settings.openchamber.desktopNetwork.error.savedRestartFailed'));
-      }
-    } catch (cause) {
-      setAppError(cause instanceof Error ? cause.message : t('settings.openchamber.desktopNetwork.error.saveFailed'));
-      setIsSaving(false);
-    }
-  }, [draftLinuxNativeFrame, draftMacMenuBarEnabled, t]);
-
-  if (!isLocalDesktop) {
+  if (!isLocalDesktop || !(miniChatGlobalShortcutSupported || quake.supported)) {
     return null;
   }
 
-  const hasAppSettings = launchAtLoginSupported || isMacDesktop || isLinuxDesktop || minimizeToTraySupported || keepAwakeSupported;
-  const hasQuickAccess = miniChatGlobalShortcutSupported || quake.supported;
-
   return (
-    <>
-      {hasAppSettings ? (
-        <SettingsSection title={t('settings.layout.general.desktopApp.title')} divider={false} contentClassName="space-y-3">
-          <div className={SETTINGS_OPTION_STACK_CLASS}>
-            {launchAtLoginSupported ? (
-              <SettingsCheckboxRow
-                settingsItem="sessions.desktop-launch-at-login"
-                checked={launchAtLoginEnabled}
-                onChange={(checked) => {
-                  if (checked === launchAtLoginEnabled) return;
-                  void handleLaunchAtLoginToggle();
-                }}
-                disabled={isSavingLaunchAtLogin}
-                label={t('settings.openchamber.desktopNetwork.field.launchAtLogin')}
-                info={t('settings.openchamber.desktopNetwork.field.launchAtLoginDescription')}
-                ariaLabel={t('settings.openchamber.desktopNetwork.field.launchAtLoginAria')}
-              />
-            ) : null}
-
-            {minimizeToTraySupported ? (
-              <SettingsCheckboxRow
-                settingsItem="sessions.desktop-minimize-to-tray"
-                checked={minimizeToTrayEnabled}
-                onChange={(checked) => {
-                  if (checked === minimizeToTrayEnabled) return;
-                  void handleMinimizeToTrayToggle();
-                }}
-                disabled={isSavingMinimizeToTray}
-                label={t('settings.openchamber.desktopNetwork.field.minimizeToTray')}
-                info={t('settings.openchamber.desktopNetwork.field.minimizeToTrayDescription')}
-                ariaLabel={t('settings.openchamber.desktopNetwork.field.minimizeToTrayAria')}
-              />
-            ) : null}
-
-            {keepAwakeSupported ? (
-              <SettingsCheckboxRow
-                settingsItem="sessions.desktop-keep-awake"
-                checked={keepAwakeEnabled}
-                onChange={(checked) => {
-                  if (checked === keepAwakeEnabled) return;
-                  void handleKeepAwakeToggle();
-                }}
-                disabled={isSavingKeepAwake}
-                label={t('settings.openchamber.desktopNetwork.field.keepAwake')}
-                info={t('settings.openchamber.desktopNetwork.field.keepAwakeDescription')}
-                ariaLabel={t('settings.openchamber.desktopNetwork.field.keepAwakeAria')}
-              />
-            ) : null}
-
-            {isMacDesktop ? (
-              <SettingsCheckboxRow
-                settingsItem="sessions.desktop-mac-menu-bar"
-                checked={draftMacMenuBarEnabled}
-                onChange={setDraftMacMenuBarEnabled}
-                disabled={isLoading || isSaving}
-                label={t('settings.openchamber.desktopNetwork.field.macMenuBar')}
-                info={t('settings.openchamber.desktopNetwork.field.macMenuBarDescription')}
-                ariaLabel={t('settings.openchamber.desktopNetwork.field.macMenuBarAria')}
-              />
-            ) : null}
-
-            {isLinuxDesktop ? (
-              <SettingsCheckboxRow
-                settingsItem="sessions.desktop-linux-native-frame"
-                checked={draftLinuxNativeFrame}
-                onChange={setDraftLinuxNativeFrame}
-                disabled={isLoading || isSaving}
-                label={t('settings.openchamber.desktopNetwork.field.linuxNativeFrame')}
-                info={t('settings.openchamber.desktopNetwork.field.linuxNativeFrameDescription')}
-                ariaLabel={t('settings.openchamber.desktopNetwork.field.linuxNativeFrame')}
-              />
-            ) : null}
-          </div>
-
-          <SettingsErrorLine message={appError} />
-
-          {/* The menu bar icon and the window frame take effect on the next
-              launch; the button is there only where such a toggle is. */}
-          {isMacDesktop || isLinuxDesktop ? (
+    <SettingsSection
+      title={t('settings.layout.general.quickAccess.title')}
+      info={t('settings.layout.general.quickAccess.info')}
+      contentClassName="space-y-2"
+    >
+      {miniChatGlobalShortcutSupported ? (
+        <SettingsFieldRow
+          settingsItem="sessions.desktop-mini-chat-global-shortcut"
+          label={t('settings.openchamber.desktopNetwork.field.miniChatGlobalShortcut')}
+          info={t('settings.openchamber.desktopNetwork.field.miniChatGlobalShortcutDescription')}
+          description={miniChatGlobalShortcutCombo && !miniChatGlobalShortcutActive ? (
+            <span className="block text-[var(--status-warning)]">
+              {t('settings.openchamber.desktopNetwork.field.miniChatGlobalShortcutInactive')}
+            </span>
+          ) : undefined}
+        >
+          <kbd className="min-w-32 oc-tile-inset rounded-md px-2 py-1 text-center typography-meta text-foreground">
+            {miniChatGlobalShortcutCombo
+              ? formatShortcutForDisplay(miniChatGlobalShortcutCombo)
+              : t('settings.openchamber.keyboardShortcuts.unassigned')}
+          </kbd>
+          <Button
+            type="button"
+            variant="secondary"
+            size="xs"
+            className="!font-normal"
+            disabled={isSavingMiniChatGlobalShortcut}
+            onClick={() => setEditingMiniChatGlobalShortcut(true)}
+          >
+            {t('settings.openchamber.keyboardShortcuts.actions.edit')}
+          </Button>
+          {miniChatGlobalShortcutCombo ? (
             <Button
               type="button"
+              variant="ghost"
               size="xs"
-              onClick={handleSaveAndRestart}
-              disabled={isLoading || isSaving || !hasPendingRestart || restartBlocked}
               className="!font-normal"
+              disabled={isSavingMiniChatGlobalShortcut}
+              onClick={() => void handleMiniChatGlobalShortcutSave(null)}
             >
-              {isSaving ? t('settings.common.actions.saving') : t('settings.openchamber.desktopNetwork.actions.saveAndRestart')}
+              {t('settings.common.actions.reset')}
             </Button>
           ) : null}
-        </SettingsSection>
+        </SettingsFieldRow>
       ) : null}
 
-      {hasQuickAccess ? (
-        <SettingsSection
-          title={t('settings.layout.general.quickAccess.title')}
-          info={t('settings.layout.general.quickAccess.info')}
-          divider={hasAppSettings}
-          contentClassName="space-y-2"
-        >
-          {miniChatGlobalShortcutSupported ? (
-            <SettingsFieldRow
-              settingsItem="sessions.desktop-mini-chat-global-shortcut"
-              label={t('settings.openchamber.desktopNetwork.field.miniChatGlobalShortcut')}
-              info={t('settings.openchamber.desktopNetwork.field.miniChatGlobalShortcutDescription')}
-              description={miniChatGlobalShortcutCombo && !miniChatGlobalShortcutActive ? (
-                <span className="block text-[var(--status-warning)]">
-                  {t('settings.openchamber.desktopNetwork.field.miniChatGlobalShortcutInactive')}
-                </span>
-              ) : undefined}
-            >
-              <kbd className="min-w-32 oc-tile-inset rounded-md px-2 py-1 text-center typography-meta text-foreground">
-                {miniChatGlobalShortcutCombo
-                  ? formatShortcutForDisplay(miniChatGlobalShortcutCombo)
-                  : t('settings.openchamber.keyboardShortcuts.unassigned')}
-              </kbd>
-              <Button
-                type="button"
-                variant="secondary"
-                size="xs"
-                className="!font-normal"
-                disabled={isSavingMiniChatGlobalShortcut}
-                onClick={() => setEditingMiniChatGlobalShortcut(true)}
-              >
-                {t('settings.openchamber.keyboardShortcuts.actions.edit')}
-              </Button>
-              {miniChatGlobalShortcutCombo ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  className="!font-normal"
-                  disabled={isSavingMiniChatGlobalShortcut}
-                  onClick={() => void handleMiniChatGlobalShortcutSave(null)}
-                >
-                  {t('settings.common.actions.reset')}
-                </Button>
-              ) : null}
-            </SettingsFieldRow>
-          ) : null}
+      <DesktopQuakeModeSettings
+        quake={quake}
+        miniChatCombo={miniChatGlobalShortcutCombo}
+        onReleaseMiniChatShortcut={releaseMiniChatGlobalShortcut}
+      />
 
-          <DesktopQuakeModeSettings
-            quake={quake}
-            miniChatCombo={miniChatGlobalShortcutCombo}
-            onReleaseMiniChatShortcut={releaseMiniChatGlobalShortcut}
-          />
+      <SettingsErrorLine message={quickAccessError} />
 
-          <SettingsErrorLine message={quickAccessError} />
-
-          <ShortcutRecordingDialog
-            action={editingMiniChatGlobalShortcut ? miniChatGlobalShortcutAction : null}
-            overrides={miniChatRecorderOverrides}
-            onSave={handleMiniChatGlobalRecorderSave}
-            onOpenChange={(open) => {
-              if (!open) {
-                setEditingMiniChatGlobalShortcut(false);
-              }
-            }}
-            maxChords={1}
-            maxKeys={5}
-          />
-        </SettingsSection>
-      ) : null}
-    </>
+      <ShortcutRecordingDialog
+        action={editingMiniChatGlobalShortcut ? miniChatGlobalShortcutAction : null}
+        overrides={miniChatRecorderOverrides}
+        onSave={handleMiniChatGlobalRecorderSave}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditingMiniChatGlobalShortcut(false);
+          }
+        }}
+        maxChords={1}
+        maxKeys={5}
+      />
+    </SettingsSection>
   );
 };

@@ -9,22 +9,8 @@ type BridgeMessageInput = {
   payload?: unknown;
 };
 
-// A removal should not hang on an unresponsive OpenCode server: disposal is
-// best-effort and `gitService.removeWorktree` swallows its failure.
 const WORKTREE_INSTANCE_DISPOSE_TIMEOUT_MS = 5_000;
 
-/**
- * Builds the best-effort disposal hook for the extension's active runtime. The
- * API URL and auth headers are read at call time, and the client is created
- * per call so a restarted managed process is always addressed correctly.
- *
- * A session of a project opened on a folder of its repository runs in that
- * folder of the worktree (`<worktree>/ai`), which is a location of its own, so
- * every running location inside the worktree is evicted along with its root.
- * When the location list cannot be read, the root is still evicted and the
- * list error is rethrown for the removal wrapper to log. The web server's git
- * routes do the same.
- */
 const toLocationKey = (directory: string): string => directory.replace(/\\/g, '/').replace(/\/+$/, '');
 
 const createWorktreeInstanceDisposer = (ctx?: BridgeContext) => {
@@ -33,8 +19,6 @@ const createWorktreeInstanceDisposer = (ctx?: BridgeContext) => {
     if (!apiUrl) {
       throw new Error('OpenCode API URL is not available');
     }
-    // OpenCode 2 has no instance route; evicting the location drops its cached
-    // services (file watchers, LSP, MCP), which is what held the folder.
     const client = OpenCode.make({
       baseUrl: apiUrl.replace(/\/+$/, ''),
       headers: ctx?.manager?.getOpenCodeAuthHeaders() || {},
@@ -284,7 +268,7 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
     case 'api:git/stage': {
       const { directory, path: filePath, paths } = (payload || {}) as { directory?: string; path?: string; paths?: string[] };
       const filePaths = (Array.isArray(paths) ? paths : [filePath])
-        .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+        .filter((value): value is string => typeof value === 'string' && value.length > 0);
       if (!directory || filePaths.length === 0) {
         return { id, type, success: false, error: 'Directory and path are required' };
       }
@@ -295,7 +279,7 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
     case 'api:git/unstage': {
       const { directory, path: filePath, paths } = (payload || {}) as { directory?: string; path?: string; paths?: string[] };
       const filePaths = (Array.isArray(paths) ? paths : [filePath])
-        .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+        .filter((value): value is string => typeof value === 'string' && value.length > 0);
       if (!directory || filePaths.length === 0) {
         return { id, type, success: false, error: 'Directory and path are required' };
       }
@@ -324,7 +308,7 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
       const { directory } = (payload || {}) as { directory?: string };
       const dirError = requireDirectory(id, type, directory);
       if (dirError) return dirError;
-      return { id, type, success: true, data: { stashes: await gitService.listGitStashes(directory!) } };
+      return { id, type, success: true, data: await gitService.listGitStashes(directory!) };
     }
 
     case 'api:git/stashes/file-counts': {
@@ -347,12 +331,11 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
       const { directory, ref } = (payload || {}) as { directory?: string; ref?: string };
       const dirError = requireDirectory(id, type, directory);
       if (dirError) return dirError;
-      const stashRef = ref || 'stash@{0}';
       const data = type === 'api:git/stash/apply'
-        ? await gitService.applyGitStash(directory!, { ref: stashRef })
+        ? await gitService.applyGitStash(directory!, { ref })
         : type === 'api:git/stash/pop'
-          ? await gitService.popGitStash(directory!, { ref: stashRef })
-          : await gitService.dropGitStash(directory!, { ref: stashRef });
+          ? await gitService.popGitStash(directory!, { ref })
+          : await gitService.dropGitStash(directory!, { ref });
       return { id, type, success: true, data };
     }
 

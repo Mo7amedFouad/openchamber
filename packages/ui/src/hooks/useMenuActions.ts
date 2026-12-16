@@ -6,12 +6,13 @@ import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
-import { getZoneView, resolveZoneActiveTabId } from '@/lib/workspace/zones';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { toggleExpandedContextZone } from '@/lib/workspace/toggleExpandedZone';
 import { useUpdateStore } from '@/stores/useUpdateStore';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { createWorktreeSession } from '@/lib/worktreeSessionCreator';
+import { machineProjectInView } from '@/lib/worktrees/machineProjectInView';
 import { showOpenCodeStatus } from '@/lib/openCodeStatus';
 import { useI18n } from '@/lib/i18n';
 import { addSelectionToChat } from '@/lib/addSelectionToChat';
@@ -190,44 +191,31 @@ export const useMenuActions = (
           break;
 
         case 'new-session':
-                setSessionSwitcherOpen(false);
-          {
+          guardGuestPageLeave(() => {
+            setSessionSwitcherOpen(false);
             const sessionState = useSessionUIStore.getState();
             const directory = useDirectoryStore.getState().currentDirectory;
             openNewSessionDraft(sessionState.currentSessionId && directory
               ? { directoryOverride: directory }
               : undefined);
-          }
+          });
           break;
 
         case 'new-worktree-session':
-                setSessionSwitcherOpen(false);
-          createWorktreeSession();
+          guardGuestPageLeave(() => {
+            setSessionSwitcherOpen(false);
+            createWorktreeSession(machineProjectInView());
+          });
           break;
 
         case 'change-workspace':
           handleChangeWorkspace();
           break;
 
-        // Legacy right-sidebar menu items now target the context surfaces
-        // that replaced the sidebar's tabs.
         case 'toggle-right-sidebar': {
           const directory = useDirectoryStore.getState().currentDirectory;
           if (!directory) break;
-          const uiState = useUIStore.getState();
-          const directoryKey = normalizeContextPanelDirectoryKey(directory);
-          // The right zone only: it is the panel this menu item always meant.
-          const panelState = uiState.contextPanelByDirectory[directoryKey];
-          const rightTabId = panelState
-            ? resolveZoneActiveTabId(panelState.tabs, uiState.contextSurfaceZones, 'right', getZoneView(panelState, 'right').activeTabId)
-            : null;
-          if (panelState?.isOpen) {
-            uiState.closeContextPanel(directoryKey);
-          } else if (rightTabId) {
-            uiState.setActiveContextPanelTab(directoryKey, rightTabId);
-          } else {
-            uiState.openContextSurface(directoryKey, 'git');
-          }
+          useUIStore.getState().toggleContextPanel(normalizeContextPanelDirectoryKey(directory));
           break;
         }
 
@@ -289,8 +277,6 @@ export const useMenuActions = (
           onToggleMemoryDebug?.();
           break;
 
-        // Same history as the Back/Forward shortcuts, which this menu's
-        // accelerators shadow on Windows and Linux.
         case 'go-back':
           navigateSessionHistory(-1);
           break;

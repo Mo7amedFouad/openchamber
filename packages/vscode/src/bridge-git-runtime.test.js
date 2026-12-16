@@ -98,11 +98,23 @@ describe('bridge git runtime index mutations', () => {
     expect(gitService.unstageGitFiles).toHaveBeenCalledWith('/repo', ['a.ts', 'b.ts']);
   });
 
+  it.each([
+    ['api:git/stage', ['note ', ' ']],
+    ['api:git/unstage', ['note ', ' ']],
+    ['api:git/stage', ['   ']],
+    ['api:git/unstage', ['   ']],
+  ])('passes each name of %s on as written, a name made only of spaces too: %j', async (type, paths) => {
+    const response = await handleStandardGitBridgeMessage({ id: '1', type, payload: { directory: '/repo', paths } });
+
+    expect(response?.success).toBe(true);
+    expect((type === 'api:git/stage' ? gitService.stageGitFiles : gitService.unstageGitFiles)).toHaveBeenCalledWith('/repo', paths);
+  });
+
   it('rejects invalid path payloads', async () => {
     const response = await handleStandardGitBridgeMessage({
       id: '1',
       type: 'api:git/stage',
-      payload: { directory: '/repo', paths: [' ', null] },
+      payload: { directory: '/repo', paths: ['', null] },
     });
 
     expect(response?.success).toBe(false);
@@ -131,6 +143,25 @@ describe('bridge git runtime index mutations', () => {
       data: bootstrapStatus,
     });
     expect(gitService.getWorktreeBootstrapStatus).toHaveBeenCalledWith('/repo-worktree');
+  });
+
+  it('passes a branch name conflict and its sentence through the status response', async () => {
+    const bootstrapStatus = {
+      status: 'failed',
+      phase: 'directory-created',
+      error: 'Git could not create the worktree branch: its name clashes with an existing branch.',
+      errorCode: 'BRANCH_NAME_CONFLICT',
+      updatedAt: 123,
+    };
+    gitService.getWorktreeBootstrapStatus.mockResolvedValue(bootstrapStatus);
+
+    const response = await handleStandardGitBridgeMessage({
+      id: 'bootstrap-status',
+      type: 'api:git/worktrees/bootstrap-status',
+      payload: { directory: '/repo-worktree' },
+    });
+
+    expect(response?.data).toEqual(bootstrapStatus);
   });
 
   it('preserves the directory-created phase in fast create responses', async () => {

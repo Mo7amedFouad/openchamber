@@ -1,18 +1,10 @@
 import { z } from 'zod';
 
 import type { ToolInput } from '@/lib/opencode/model';
+import { openRouterSpendSelection } from '@/lib/quota/windowKeys';
 import { workflowRunSchema, workflowRunStateSchema } from '@/lib/workflows/model';
+import { waitArgsSchema } from '@/sync/extension-waits';
 
-/**
- * Reading what OpenChamber's own agent tools answered, for the chat to show
- * it in their own words. The tools answer one envelope
- * (`packages/web/server/lib/agent-tool/runtime.js`): `{ schemaVersion, ok,
- * action, data }` on success, `error.message` on failure. Behind Code Mode the
- * envelope is what the `execute` script returned, which is usually that text
- * as is, sometimes the same JSON quoted once more, and sometimes something
- * else the script made of it; anything that is not an envelope reads as
- * `null`, and the row shows its plain output.
- */
 
 const envelopeSchema = z.object({
   ok: z.boolean(),
@@ -40,7 +32,6 @@ const jsonText = z.string().transform((text, context) => {
 export const parseOpenChamberEnvelope = (output: string | undefined): OpenChamberEnvelope | null => {
   const outer = jsonText.safeParse(output?.trim() ?? '');
   if (!outer.success) return null;
-  // The envelope as text, or that text quoted once more.
   const inner = jsonText.safeParse(outer.data);
   const parsed = envelopeSchema.safeParse(inner.success ? inner.data : outer.data);
   if (!parsed.success) return null;
@@ -54,15 +45,16 @@ export const parseOpenChamberEnvelope = (output: string | undefined): OpenChambe
 
 const text = z.string().trim().min(1).optional().catch(undefined);
 
-export const linkedSchema = z.object({
-  linked: z.object({
-    id: text,
-    number: z.number().optional().catch(undefined),
-    title: text,
-    url: z.string().url(),
-    kind: text,
-  }),
+const linkedEntrySchema = z.object({
+  id: text,
+  number: z.number().optional().catch(undefined),
+  title: text,
+  url: z.string().url(),
+  kind: text,
 });
+
+export const linkedSchema = z.object({ linked: linkedEntrySchema });
+export const unlinkedSchema = z.object({ unlinked: z.array(linkedEntrySchema).min(1) });
 
 export const dispatchedSchema = z.object({
   sessionId: z.string().min(1),
@@ -76,6 +68,7 @@ export const movedSchema = z.object({
   sessionId: z.string().min(1),
   directory: text,
   worktree: z.object({ name: text, branch: text, path: text }).optional().catch(undefined),
+  stashNotDropped: text,
 });
 
 export const memorySavedSchema = z.object({
@@ -85,7 +78,6 @@ export const memorySavedSchema = z.object({
     scope: z.enum(['global', 'project']).optional().catch(undefined),
   }),
   replaced: z.boolean().optional().catch(undefined),
-  // Stored, but held back from future sessions.
   warning: text,
 });
 
@@ -93,7 +85,6 @@ export const knowledgeSavedSchema = z.object({
   todo: z.object({ text: text, completed: z.boolean().optional().catch(undefined) }).optional().catch(undefined),
   note: z.object({ body: text }).optional().catch(undefined),
   plan: z.object({ title: text, path: text }).optional().catch(undefined),
-  // A plan saved without its steps checklist.
   warning: text,
 }).refine((saved) => Boolean(saved.todo?.text || saved.note?.body || saved.plan?.path), 'nothing to show');
 
@@ -124,9 +115,9 @@ export const sessionsListedSchema = z.object({
     id: z.string().min(1),
     title: text,
     parentID: text,
-    time: z.object({ updated: z.number().optional().catch(undefined) }).optional().catch(undefined),
+    directory: text,
     location: z.object({ directory: text }).optional().catch(undefined),
-  })),
+  }).transform(({ location, ...session }) => ({ ...session, directory: session.directory ?? location?.directory }))),
 });
 
 const modelRefSchema = z.object({ providerID: z.string(), modelID: z.string() });
@@ -142,7 +133,6 @@ export const modelPreferencesSchema = z.object({
 export const modelsFoundSchema = z.object({
   models: z.array(z.object({ id: z.string().min(1), name: text, provider: text })),
   total: z.number().optional().catch(undefined),
-  // Where the next page starts; null on the last page.
   next: z.number().nullable().optional().catch(undefined),
 });
 
@@ -153,7 +143,6 @@ export const memoriesListedSchema = z.object({
     type: z.enum(['fact', 'preference', 'reference']).optional().catch(undefined),
     scope: z.enum(['global', 'project']).optional().catch(undefined),
   })),
-  // A scope that failed to load: its entries are missing from the list.
   globalUnavailable: z.boolean().optional().catch(undefined),
   projectUnavailable: z.boolean().optional().catch(undefined),
 });
@@ -187,6 +176,11 @@ const windowSchema = z.object({
   resetAt: z.number().nullable().catch(null),
   resetAtFormatted: z.string().nullable().optional().catch(null),
   resetAfterFormatted: z.string().nullable().optional().catch(null),
+  valueLabel: z.string().nullable().optional().catch(undefined),
+  value: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('requests'), count: z.number().finite().nonnegative() }),
+    z.object({ kind: z.literal('spend'), spent: z.number().finite().nonnegative().nullable(), limit: z.number().finite().positive().nullable() }),
+  ]).optional().catch(undefined),
 }).passthrough();
 
 export const usageSchema = z.object({
@@ -202,18 +196,18 @@ export const usageSchema = z.object({
 type UsageProviderRow = z.infer<typeof usageSchema>['providers'][number];
 type UsageWindowRow = z.infer<typeof windowSchema>;
 
-/**
- * The window of a provider that is closest to its limit: the one a person
- * glancing at the row needs. Windows without a share (a credit balance) are
- * skipped; a provider with none of them has nothing to draw.
- */
 export const tightestWindow = (provider: UsageProviderRow): { key: string; window: UsageWindowRow } | null => {
   let best: { key: string; window: UsageWindowRow } | null = null;
-  for (const [key, window] of Object.entries(provider.usage?.windows ?? {})) {
+  const windows = provider.usage?.windows ?? {};
+  for (const [key, window] of Object.entries(windows)) {
     if (window.usedPercent === null) continue;
     if (!best || window.usedPercent > (best.window.usedPercent ?? -1)) best = { key, window };
   }
-  return best;
+  if (best) return best;
+  const openRouter = openRouterSpendSelection(provider.providerId, windows);
+  if (!openRouter) return null;
+  const key = openRouter.capKeys[0] ?? openRouter.fallbackKey;
+  return { key, window: windows[key] };
 };
 
 export const memoryReadSchema = z.object({
@@ -255,7 +249,31 @@ export const prWatchedSchema = z.object({
   }),
 });
 
-const prUnwatchedSchema = z.object({ watching: z.literal(false), stopped: z.boolean() });
+const waitEntrySchema = z.object({
+  waitId: z.string().min(1),
+  source: z.string().min(1),
+  extension: z.string().nullable().optional().catch(undefined),
+  title: z.string().min(1),
+  label: z.string().nullable().optional().catch(undefined),
+  args: waitArgsSchema.optional().catch(undefined),
+  status: z.enum(['waiting', 'waking']).optional().catch(undefined),
+});
+export type WaitEntry = z.infer<typeof waitEntrySchema>;
+
+export const waitStartedSchema = z.union([prWatchedSchema, z.object({ waiting: waitEntrySchema })]);
+
+export const waitListedSchema = z.object({
+  waiting: z.array(waitEntrySchema),
+  sources: z.array(z.object({
+    source: z.string().min(1),
+    extension: z.string().nullable().optional().catch(undefined),
+    title: z.string().min(1),
+  })),
+});
+
+const waitStoppedSchema = z.object({ stopped: z.number() });
+
+const prUnwatchedSchema = z.object({ watching: z.union([z.literal(false), z.array(z.unknown())]), stopped: z.boolean() });
 
 export const workNamedSchema = z.object({
   title: text,
@@ -270,7 +288,6 @@ export const scheduleRanSchema = z.object({
   task: scheduledTaskSchema,
   sessionId: z.string().min(1),
   directory: text,
-  // The run started but its record was not saved.
   persistError: text,
 });
 
@@ -325,12 +342,123 @@ export const workflowResultSchema = z.union([
 export const workflowStoppedSchema = z.object({ runId: z.string(), state: z.string(), reused: z.number().optional().catch(undefined) });
 export const workflowSavedSchema = z.object({ name: z.string(), path: z.string() });
 
+export const leadBriefReadSchema = z.object({ brief: z.string(), strands: z.array(z.object({ id: z.string(), text: z.string() })).catch([]), length: z.number().optional().catch(undefined), limit: z.number(), empty: z.boolean().catch(false), file: text });
+export const leadBriefSavedSchema = z.object({ saved: z.literal(true), length: z.number(), limit: z.number(), file: text });
+
+const digestOptionSchema = z.union([z.string().transform((label) => ({ label, effect: undefined })), z.object({ label: z.string(), effect: text })]);
+const digestQuestionSchema = z.object({
+  id: z.string(),
+  close: z.boolean().optional().catch(undefined),
+  title: text,
+  question: text,
+  options: z.array(digestOptionSchema).optional().catch(undefined),
+  recommended: text,
+});
+const digestTrackSchema = z.object({ id: z.string(), close: z.boolean().optional().catch(undefined), title: text, line: text });
+
+const leadDigestSavedBeforeCardsSchema = z.object({
+  saved: z.literal(true),
+  digest: z.object({
+    needsYou: z.array(z.object({ question: z.string(), options: z.array(z.string()).catch([]), recommended: text })),
+    now: z.array(z.string()),
+    news: z.array(z.string()),
+    suggestions: z.array(z.string()),
+  }).refine((digest) => digest.needsYou.length + digest.now.length + digest.news.length + digest.suggestions.length > 0),
+  droppedFromSuggestions: z.array(z.string()).catch([]),
+});
+
+const leadDigestWrittenSchema = z.object({
+  saved: z.literal(true),
+  questions: z.array(z.string()),
+  tracks: z.array(z.string()),
+  news: z.number(),
+  answeredRemoved: z.array(z.string()).catch([]),
+  droppedFromSuggestions: z.array(z.string()).catch([]),
+});
+
+const leadDigestReadSchema = z.object({
+  empty: z.literal(false),
+  digest: z.object({
+    questions: z.array(digestQuestionSchema).catch([]),
+    tracks: z.array(digestTrackSchema).catch([]),
+    news: z.array(z.object({ text: z.string() })).catch([]),
+    suggestions: z.array(z.string()).catch([]),
+  }),
+});
+
+export const leadDigestSchema = z.union([leadDigestSavedBeforeCardsSchema, leadDigestWrittenSchema, leadDigestReadSchema]);
+
+type LeadDigestQuestionView = { id: string; closed: boolean; title: string; question: string; options: Array<{ label: string; effect?: string | undefined }>; recommended: string | undefined };
+type LeadDigestTrackView = { id: string; closed: boolean; title: string; line: string };
+type LeadDigestView = {
+  questions: LeadDigestQuestionView[];
+  tracks: LeadDigestTrackView[];
+  news: string[];
+  suggestions: string[];
+  answeredRemoved: string[];
+  dropped: string[];
+};
+
+const digestListInput = <Item extends z.ZodType>(item: Item) => z.preprocess((value) => {
+  const text = z.string().safeParse(value);
+  if (!text.success) return value;
+  const trimmed = text.data.trim();
+  if (!trimmed.startsWith('[')) return trimmed ? trimmed.split(/\r?\n/) : [];
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return parsed;
+  } catch {
+    return [];
+  }
+}, z.array(item).nullish().catch(undefined));
+
+const leadDigestFields = z.object({
+  questions: digestListInput(digestQuestionSchema),
+  tracks: digestListInput(digestTrackSchema),
+  news: digestListInput(z.string()),
+  suggestions: digestListInput(z.string()),
+});
+const leadDigestCallSchema = leadDigestFields.extend({ parameters: leadDigestFields.optional().catch(undefined) }).catch({});
+
+const digestQuestionView = ({ id, close, title, question, options, recommended }: z.infer<typeof digestQuestionSchema>): LeadDigestQuestionView => ({
+  id, closed: close === true, title: title ?? '', question: question ?? '', options: options ?? [], recommended,
+});
+const digestTrackView = ({ id, close, title, line }: z.infer<typeof digestTrackSchema>): LeadDigestTrackView => ({ id, closed: close === true, title: title ?? '', line: line ?? '' });
+
+export const readLeadDigestView = (answer: z.infer<typeof leadDigestSchema>, input: ToolInput | undefined): LeadDigestView => {
+  if ('saved' in answer && 'digest' in answer) {
+    const { needsYou, now, news, suggestions } = answer.digest;
+    return {
+      questions: needsYou.map(({ question, options, recommended }) => ({ id: question, closed: false, title: question, question: '', options: options.map((label) => ({ label })), recommended })),
+      tracks: now.map((line, index) => ({ id: String(index), closed: false, title: '', line })),
+      news, suggestions, answeredRemoved: [], dropped: answer.droppedFromSuggestions,
+    };
+  }
+  if ('empty' in answer) {
+    const { questions, tracks, news, suggestions } = answer.digest;
+    return { questions: questions.map(digestQuestionView), tracks: tracks.map(digestTrackView), news: news.map((item) => item.text), suggestions, answeredRemoved: [], dropped: [] };
+  }
+  const call = leadDigestCallSchema.parse(input ?? {});
+  const nested = call.parameters;
+  return {
+    questions: (nested?.questions ?? call.questions ?? []).map(digestQuestionView),
+    tracks: (nested?.tracks ?? call.tracks ?? []).map(digestTrackView),
+    news: nested?.news ?? call.news ?? [],
+    suggestions: nested?.suggestions ?? call.suggestions ?? [],
+    answeredRemoved: answer.answeredRemoved,
+    dropped: answer.droppedFromSuggestions,
+  };
+};
+
 const VIEW_SCHEMAS: ReadonlyMap<string, z.ZodType> = new Map<string, z.ZodType>([
   ['session.link', linkedSchema],
+  ['session.unlink', unlinkedSchema],
   ['session.create', dispatchedSchema],
   ['session.send', dispatchedSchema],
   ['session.fork', dispatchedSchema],
   ['session.moveToWorktree', movedSchema],
+  ['session.markDone', dispatchedSchema],
+  ['session.track', dispatchedSchema],
   ['memory.save', memorySavedSchema],
   ['knowledge.save', knowledgeSavedSchema],
   ['schedule.create', scheduledSchema],
@@ -354,6 +482,9 @@ const VIEW_SCHEMAS: ReadonlyMap<string, z.ZodType> = new Map<string, z.ZodType>(
   ['session.messages', sessionMessagesSchema],
   ['pr.watch', prWatchedSchema],
   ['pr.unwatch', prUnwatchedSchema],
+  ['wait.start', waitStartedSchema],
+  ['wait.list', waitListedSchema],
+  ['wait.stop', waitStoppedSchema],
   ['work.name', workNamedSchema],
   ['file.open', fileOpenedSchema],
   ['schedule.run', scheduleRanSchema],
@@ -376,13 +507,10 @@ const VIEW_SCHEMAS: ReadonlyMap<string, z.ZodType> = new Map<string, z.ZodType>(
   ['workflow.stop', workflowStoppedSchema],
   ['workflow.resume', workflowStoppedSchema],
   ['workflow.save', workflowSavedSchema],
+  ['lead.brief', z.union([leadBriefSavedSchema, leadBriefReadSchema])],
+  ['lead.digest', leadDigestSchema],
 ]);
 
-/**
- * Whether the chat has a view of its own for this answer: a successful action
- * it knows, with the data that view reads. Anything else keeps the plain
- * output, so a changed answer never leaves the row empty.
- */
 export const hasOpenChamberView = (envelope: OpenChamberEnvelope): boolean => {
   if (!envelope.ok) return false;
   const schema = VIEW_SCHEMAS.get(envelope.action);
@@ -401,6 +529,7 @@ const secretRunSchema = z.object({
   stdout: z.string().optional().catch(undefined),
   stderr: z.string().optional().catch(undefined),
   error: z.string().optional().catch(undefined),
+  notSaved: z.array(z.string()).optional().catch(undefined),
 });
 
 type SecretRunVerbKey =
@@ -423,16 +552,9 @@ const secretRequestSchema = z.object({
   ]),
 });
 
-/**
- * How a finished secret tool call reads in its row. For `secret.run`: the
- * verb (with the exit code when it was not 0) and what the command printed as
- * the agent got it, stdout, stderr, then why it did not finish, values
- * already replaced by the server. For `secret.request`: the verb, and the file
- * a saved value went to. `null` for any other answer.
- */
 export const secretRowView = (
   envelope: Pick<OpenChamberEnvelope, 'ok' | 'action'> & { data?: unknown } | null,
-): { key: SecretRunVerbKey; code?: number; output?: string; file?: string } | null => {
+): { key: SecretRunVerbKey; code?: number; output?: string; file?: string; notSaved?: string[] } | null => {
   if (envelope?.ok !== true) return null;
   if (envelope.action === 'secret.request') {
     const request = secretRequestSchema.safeParse(envelope.data);
@@ -445,18 +567,18 @@ export const secretRowView = (
   if (envelope.action !== 'secret.run') return null;
   const parsed = secretRunSchema.safeParse(envelope.data);
   if (!parsed.success) return null;
-  const { answer, stdout = '', stderr = '', error = '' } = parsed.data;
+  const { answer, stdout = '', stderr = '', error = '', notSaved = [] } = parsed.data;
   const output = [stdout, stderr, error].map((part) => part.trimEnd()).filter(Boolean).join('\n');
   if ('answered' in answer) return { key: 'chat.toolPart.openchamber.action.secretRunNotRun', output };
   if (answer.status === 'declined') return { key: 'chat.toolPart.openchamber.action.secretRunDeclined', output };
-  if (answer.outcome === 'timeout') return { key: 'chat.toolPart.openchamber.action.secretRunTimedOut', output };
-  if (answer.outcome === 'not-started') return { key: 'chat.toolPart.openchamber.action.secretRunNotStarted', output };
-  if (answer.outcome === 'killed' || answer.exitCode === null) return { key: 'chat.toolPart.openchamber.action.secretRunStopped', output };
-  if (answer.exitCode !== 0) return { key: 'chat.toolPart.openchamber.action.secretRunFailed', code: answer.exitCode, output };
-  return { key: 'chat.toolPart.openchamber.action.secretRun', output };
+  const saveFailed = notSaved.length > 0 ? { notSaved } : {};
+  if (answer.outcome === 'timeout') return { key: 'chat.toolPart.openchamber.action.secretRunTimedOut', output, ...saveFailed };
+  if (answer.outcome === 'not-started') return { key: 'chat.toolPart.openchamber.action.secretRunNotStarted', output, ...saveFailed };
+  if (answer.outcome === 'killed' || answer.exitCode === null) return { key: 'chat.toolPart.openchamber.action.secretRunStopped', output, ...saveFailed };
+  if (answer.exitCode !== 0) return { key: 'chat.toolPart.openchamber.action.secretRunFailed', code: answer.exitCode, output, ...saveFailed };
+  return { key: 'chat.toolPart.openchamber.action.secretRun', output, ...saveFailed };
 };
 
-/** The verb key of each OpenChamber tool action, for the row's subtitle once the action succeeded. */
 export const OPENCHAMBER_ACTION_VERB_KEYS = {
   'projects.list': 'chat.toolPart.openchamber.action.projectsList',
   'models.list': 'chat.toolPart.openchamber.action.modelsList',
@@ -469,8 +591,14 @@ export const OPENCHAMBER_ACTION_VERB_KEYS = {
   'session.messages': 'chat.toolPart.openchamber.action.sessionMessages',
   'session.moveToWorktree': 'chat.toolPart.openchamber.action.sessionMoveToWorktree',
   'session.link': 'chat.toolPart.openchamber.action.sessionLink',
+  'session.unlink': 'chat.toolPart.openchamber.action.sessionUnlink',
+  'session.markDone': 'chat.toolPart.openchamber.action.sessionMarkDone',
+  'session.track': 'chat.toolPart.openchamber.action.sessionTrack',
   'pr.watch': 'chat.toolPart.openchamber.action.prWatch',
   'pr.unwatch': 'chat.toolPart.openchamber.action.prUnwatch',
+  'wait.list': 'chat.toolPart.openchamber.action.waitList',
+  'wait.start': 'chat.toolPart.openchamber.action.waitStart',
+  'wait.stop': 'chat.toolPart.openchamber.action.waitStop',
   'work.name': 'chat.toolPart.openchamber.action.workName',
   'file.open': 'chat.toolPart.openchamber.action.fileOpen',
   'schedule.list': 'chat.toolPart.openchamber.action.scheduleList',
@@ -513,21 +641,43 @@ export const OPENCHAMBER_ACTION_VERB_KEYS = {
   'workflow.resume': 'chat.toolPart.openchamber.action.workflowResume',
   'workflow.save': 'chat.toolPart.openchamber.action.workflowSave',
   'workflow.list': 'chat.toolPart.openchamber.action.workflowList',
+  'lead.digest': 'chat.toolPart.openchamber.action.leadDigest',
 } as const;
 
 const VERB_KEYS = new Map(Object.entries(OPENCHAMBER_ACTION_VERB_KEYS));
 
-/** The verb key of an action, or `undefined` for one without a verb. */
-export const openChamberVerbKey = (action: string | undefined) => (action ? VERB_KEYS.get(action) : undefined);
+export const openChamberVerbKey = (envelope: { action: string; data?: unknown } | null | undefined, input: ToolInput | undefined) => {
+  if (envelope?.action === 'lead.brief') return leadBriefVerbKey(envelope.data, input);
+  return envelope ? VERB_KEYS.get(envelope.action) : undefined;
+};
 
-/** What the views read from a call's input, inside `parameters` or beside `action`, as the plugin reads it. */
+export const isLeadToolAction = (action: string) => action === 'lead.brief' || action === 'lead.digest';
+
+const briefEditSchema = z.object({ find: z.string(), replace: z.string() });
+const briefEditsSchema = z.union([z.array(briefEditSchema), jsonText.pipe(z.array(briefEditSchema))]).optional().catch(undefined);
+const briefStrandSchema = z.object({ id: z.string(), text, close: z.boolean().optional().catch(undefined) });
+const briefStrandsSchema = z.union([z.array(briefStrandSchema), jsonText.pipe(z.array(briefStrandSchema))]).optional().catch(undefined);
+const leadBriefFields = z.object({ brief: text, edits: briefEditsSchema, strands: briefStrandsSchema });
+const leadBriefCallSchema = leadBriefFields.extend({ parameters: leadBriefFields.optional().catch(undefined) }).catch({});
+
+export const readLeadBriefCall = (input: ToolInput | undefined) => {
+  const parsed = leadBriefCallSchema.parse(input ?? {});
+  return { brief: parsed.parameters?.brief ?? parsed.brief, edits: parsed.parameters?.edits ?? parsed.edits ?? [], strands: parsed.parameters?.strands ?? parsed.strands ?? [] };
+};
+
+const leadBriefVerbKey = (data: unknown, input: ToolInput | undefined) => {
+  if (leadBriefSavedSchema.safeParse(data).success) return 'chat.toolPart.openchamber.action.leadBriefSave';
+  if (leadBriefReadSchema.safeParse(data).success) return 'chat.toolPart.openchamber.action.leadBriefRead';
+  const call = readLeadBriefCall(input);
+  return call.brief || call.edits.length > 0 || call.strands.length > 0 ? 'chat.toolPart.openchamber.action.leadBriefSave' : 'chat.toolPart.openchamber.action.leadBrief';
+};
+
 const callFields = z.object({
   projectId: text,
   directory: text,
   title: text,
   body: text,
   carry: z.array(z.string()).optional().catch(undefined),
-  // What `knowledge.delete` removed.
   kind: z.enum(['note', 'todo', 'plan']).optional().catch(undefined),
 });
 const callInputSchema = callFields.extend({ parameters: callFields.optional().catch(undefined) }).catch({});

@@ -1,14 +1,6 @@
 import { create } from 'zustand';
 import { z } from 'zod';
 
-/**
- * Sessions whose agent waits on a pull request, as the OpenChamber server's
- * watches say (`packages/web/server/lib/pr-watch`). The server follows the
- * pull request and wakes the session; this is only what the UI shows while it
- * waits: the composer row and a row that reads as working. Kept free of the
- * transport (`pr-watch-sync.ts` reads and writes the server), so session
- * activity can read it the way it reads `workflow-activity.ts`.
- */
 const watchSchema = z.object({
   sessionID: z.string().min(1),
   directory: z.string().min(1),
@@ -25,88 +17,116 @@ export const prWatchSnapshotSchema = z.object({ revision: z.number(), watches: z
 
 export const prWatchUpdatedEventSchema = z.object({
   type: z.literal('openchamber:pr-watch.updated'),
-  properties: z.object({ revision: z.number(), sessionID: z.string().min(1), watch: watchSchema.nullable() }),
+  properties: z.object({
+    revision: z.number(),
+    sessionID: z.string().min(1),
+    watch: watchSchema.nullable(),
+    watches: z.array(watchSchema).optional(),
+  }),
 });
 
 export type PrWatchUpdatedEvent = z.infer<typeof prWatchUpdatedEventSchema>;
 
 type PrWatchState = {
-  /** Watches of the active runtime by session. */
-  bySession: ReadonlyMap<string, PrWatch>;
+  bySession: ReadonlyMap<string, readonly PrWatch[]>;
 };
 
-const NONE: ReadonlyMap<string, PrWatch> = new Map();
+const NONE: ReadonlyMap<string, readonly PrWatch[]> = new Map();
 
 export const usePrWatchStore = create<PrWatchState>(() => ({ bySession: NONE }));
 
-/** Revision last applied per session, and of the last full snapshot. */
 const appliedRevisions = new Map<string, number>();
 let snapshotRevision = -1;
+const stopping = new Map<string, Map<string, PrWatch>>();
 
-const publish = (next: Map<string, PrWatch>): void => {
+const publish = (next: Map<string, readonly PrWatch[]>): void => {
   usePrWatchStore.setState({ bySession: next.size === 0 ? NONE : next });
 };
 
-/** One session's watch from the server, unless something newer was applied. */
-export const applyPrWatch = (revision: number, sessionID: string, watch: PrWatch | null): void => {
+const hideStopping = (sessionID: string, watches: readonly PrWatch[]): readonly PrWatch[] => {
+  const hidden = stopping.get(sessionID);
+  if (!hidden) return watches;
+  for (const [url, stopped] of hidden) {
+    const listed = watches.find((watch) => watch.url === url && watch.startedAt === stopped.startedAt);
+    if (listed) hidden.set(url, listed);
+    else hidden.delete(url);
+  }
+  if (hidden.size === 0) stopping.delete(sessionID);
+  return watches.filter((watch) => hidden.get(watch.url)?.startedAt !== watch.startedAt);
+};
+
+export const applyPrWatches = (revision: number, sessionID: string, listed: readonly PrWatch[]): void => {
   if (snapshotRevision > revision || (appliedRevisions.get(sessionID) ?? -1) > revision) return;
   appliedRevisions.set(sessionID, revision);
+  const watches = hideStopping(sessionID, listed);
   const current = usePrWatchStore.getState().bySession;
-  if (!watch && !current.has(sessionID)) return;
+  if (watches.length === 0 && !current.has(sessionID)) return;
   const next = new Map(current);
-  if (watch) next.set(sessionID, watch);
+  if (watches.length > 0) next.set(sessionID, watches);
   else next.delete(sessionID);
   publish(next);
 };
 
-/** The server's full list, replacing what is known except changes newer than it. */
 export const applyPrWatchSnapshot = (snapshot: z.infer<typeof prWatchSnapshotSchema>): void => {
   if (snapshotRevision > snapshot.revision) return;
   snapshotRevision = snapshot.revision;
   const isNewer = (sessionID: string) => (appliedRevisions.get(sessionID) ?? -1) > snapshot.revision;
-  const next = new Map<string, PrWatch>();
-  for (const [sessionID, watch] of usePrWatchStore.getState().bySession) if (isNewer(sessionID)) next.set(sessionID, watch);
+  const next = new Map<string, readonly PrWatch[]>();
+  for (const [sessionID, watches] of usePrWatchStore.getState().bySession) if (isNewer(sessionID)) next.set(sessionID, watches);
   for (const watch of snapshot.watches) {
     if (isNewer(watch.sessionID)) continue;
     appliedRevisions.set(watch.sessionID, snapshot.revision);
-    next.set(watch.sessionID, watch);
+    next.set(watch.sessionID, [...(next.get(watch.sessionID) ?? []), watch]);
+  }
+  for (const sessionID of stopping.keys()) {
+    if (isNewer(sessionID)) continue;
+    const watches = hideStopping(sessionID, next.get(sessionID) ?? []);
+    if (watches.length > 0) next.set(sessionID, watches);
+    else next.delete(sessionID);
   }
   publish(next);
 };
 
-/** What an optimistic stop took, and what the projection knew when it did. */
-type TakenPrWatch = { watch: PrWatch; revision: number | undefined; snapshotRevision: number; generation: number };
+type TakenPrWatches = { sessionID: string; watches: readonly PrWatch[]; generation: number };
 
-// Bumped by a runtime switch, so a stop begun on one runtime never restores into another.
 let generation = 0;
 
-/** Removes the session's watch at once, for an optimistic stop; returns what was there. */
-export const takePrWatch = (sessionID: string): TakenPrWatch | undefined => {
+export const takePrWatches = (sessionID: string, url?: string): TakenPrWatches | undefined => {
   const current = usePrWatchStore.getState().bySession;
-  const watch = current.get(sessionID);
-  if (!watch) return undefined;
+  const watches = current.get(sessionID) ?? [];
+  const taken = watches.filter((watch) => url === undefined || watch.url === url);
+  if (taken.length === 0) return undefined;
+  const kept = watches.filter((watch) => !taken.includes(watch));
   const next = new Map(current);
-  next.delete(sessionID);
+  if (kept.length > 0) next.set(sessionID, kept);
+  else next.delete(sessionID);
   publish(next);
-  return { watch, revision: appliedRevisions.get(sessionID), snapshotRevision, generation };
+  const hidden = stopping.get(sessionID) ?? new Map<string, PrWatch>();
+  for (const watch of taken) hidden.set(watch.url, watch);
+  stopping.set(sessionID, hidden);
+  return { sessionID, watches: taken, generation };
 };
 
-/**
- * Puts back a watch an optimistic stop removed when the request failed, unless
- * the server said anything newer about it meanwhile: its removal may have
- * arrived even though the response to the stop did not.
- */
-export const restorePrWatch = (taken: TakenPrWatch): void => {
-  const { sessionID } = taken.watch;
-  if (taken.generation !== generation || taken.snapshotRevision !== snapshotRevision) return;
-  if (appliedRevisions.get(sessionID) !== taken.revision) return;
+export const restorePrWatches = (taken: TakenPrWatches): void => {
+  const { sessionID } = taken;
+  const hidden = stopping.get(sessionID);
+  if (taken.generation !== generation || !hidden) return;
+  const back = taken.watches.flatMap(({ url, startedAt }) => {
+    const latest = hidden.get(url);
+    if (latest?.startedAt !== startedAt) return [];
+    hidden.delete(url);
+    return [latest];
+  });
+  if (hidden.size === 0) stopping.delete(sessionID);
+  if (back.length === 0) return;
   const current = usePrWatchStore.getState().bySession;
-  if (current.has(sessionID)) return;
-  publish(new Map(current).set(sessionID, taken.watch));
+  const restored = [...(current.get(sessionID) ?? []), ...back].sort((left, right) => left.startedAt - right.startedAt);
+  publish(new Map(current).set(sessionID, restored));
 };
 
 export const resetPrWatchesForRuntimeSwitch = (): void => {
   generation += 1;
+  stopping.clear();
   appliedRevisions.clear();
   snapshotRevision = -1;
   publish(new Map());

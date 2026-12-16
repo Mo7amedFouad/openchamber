@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { QUOTA_PROVIDERS } from "@/lib/quota/providers";
 import { subscribeCredentialChanges } from "@/lib/opencode/integration-catalog";
 import { catalogRefreshTasks, refreshStoresForCatalogKinds } from "./catalogRefresh";
-import { useQuotaStore } from "./useQuotaStore";
+import { quotaScopeKey, quotaScopeOf, useQuotaStore, type QuotaScope } from "./useQuotaStore";
 import { useAgentsStore } from "./useAgentsStore";
 import { useConfigStore } from "./useConfigStore";
 import { useCommandsStore } from "./useCommandsStore";
@@ -13,6 +13,11 @@ import { useMcpConfigStore } from "./useMcpConfigStore";
 import { usePluginsStore } from "./usePluginsStore";
 import { useProjectsStore } from "./useProjectsStore";
 import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from "@/lib/runtime-switch";
+
+const scope = () => quotaScopeOf(useQuotaStore.getState());
+const seedScope = (partial: Partial<QuotaScope>) => useQuotaStore.setState((state) => ({
+  scopes: { ...state.scopes, [quotaScopeKey(null)]: { ...quotaScopeOf(state), ...partial } },
+}));
 
 describe("catalogRefreshTasks", () => {
   test("a plugin refresh also re-reads the plugin policies", async () => {
@@ -60,7 +65,9 @@ describe("catalogRefreshTasks", () => {
 
   test("invalidations during a catalog read coalesce into one trailing read per resource", async () => {
     const previousProjects = useProjectsStore.getState();
+    const previousConfig = useConfigStore.getState();
     useProjectsStore.setState({ projects: [{ id: "catalog", path: "/workspace/ambient" }], activeProjectId: "catalog" });
+    useConfigStore.setState({ activeDirectoryKey: "/workspace/ambient" });
     let release = () => {};
     const pending = new Promise<void>((resolve) => { release = resolve; });
     const agents = spyOn(useAgentsStore.getState(), "loadAgents").mockImplementation(async () => { await pending; return true; });
@@ -77,6 +84,7 @@ describe("catalogRefreshTasks", () => {
       const reloads = new Map([
         ["config" as const, ["/workspace/event"]],
         ["agent" as const, ["/workspace/event"]],
+        ["command" as const, ["/workspace/event", "/workspace/command-only"]],
         ["provider" as const, []],
         ["model" as const, []],
         ["skill" as const, []],
@@ -85,19 +93,24 @@ describe("catalogRefreshTasks", () => {
       const triggers = Array.from({ length: 8 }, () => refreshStoresForCatalogKinds(reloads));
       expect(agents.mock.calls.map(([directory]) => directory).sort()).toEqual(["/workspace/ambient", "/workspace/event"]);
       expect(configAgents).toHaveBeenCalledTimes(2);
-      for (const request of [providers, commands, skills, catalog, mcp, plugins]) expect(request).toHaveBeenCalledTimes(1);
+      expect(commands.mock.calls.map(([directory]) => directory).sort()).toEqual(["/workspace/ambient", "/workspace/command-only", "/workspace/event"]);
+      expect(providers.mock.calls.map(([options]) => options?.directory).sort()).toEqual(["/workspace/ambient", "/workspace/event"]);
+      for (const request of [skills, catalog, mcp, plugins]) expect(request).toHaveBeenCalledTimes(1);
       expect(metadata).not.toHaveBeenCalled();
       release();
       await Promise.all(triggers);
-      for (const request of [providers, commands, skills, catalog, mcp, plugins]) expect(request).toHaveBeenCalledTimes(2);
+      expect(providers).toHaveBeenCalledTimes(4);
+      for (const request of [skills, catalog, mcp, plugins]) expect(request).toHaveBeenCalledTimes(2);
+      expect(commands).toHaveBeenCalledTimes(6);
       expect(agents).toHaveBeenCalledTimes(4);
       // Settled work is removed: a later file edit still refreshes the lists.
       await refreshStoresForCatalogKinds(reloads);
-      expect(providers).toHaveBeenCalledTimes(3);
+      expect(providers).toHaveBeenCalledTimes(6);
     } finally {
       release();
       for (const spy of spies) spy.mockRestore();
       useProjectsStore.setState(previousProjects);
+      useConfigStore.setState(previousConfig);
     }
   });
 
@@ -120,7 +133,7 @@ describe("catalogRefreshTasks", () => {
 
   test("a credential change tells an open provider page to read its accounts again", async () => {
     let notified = 0;
-    const unsubscribe = subscribeCredentialChanges(() => { notified += 1; });
+    const unsubscribe = subscribeCredentialChanges(() => { notified += 1; }, null);
     try {
       await catalogRefreshTasks("credential")[3]();
     } finally {
@@ -155,23 +168,23 @@ describe("the usage task on a credential change", () => {
   });
   const usageTask = () => catalogRefreshTasks("credential")[2];
   const shown = (ids: string[]) => {
-    useQuotaStore.setState({
+    seedScope({
       // SAFETY: the fixture carries the fields these tests read; the store
       // holds the wider `ProviderResult` shape and never inspects the rest.
       results: ids.map((providerId) => ({
         providerId, providerName: providerId, ok: true, configured: true, usage: null, fetchedAt: 1,
-      })) as ReturnType<typeof useQuotaStore.getState>["results"],
+      })) as QuotaScope["results"],
     });
   };
 
   beforeEach(() => {
-    useQuotaStore.setState({
+    seedScope({
       results: [],
       // The instance-level load flag stays null on runtimes that never call
       // `ensureLoadedForRuntime`, which is exactly how the VS Code layout loads.
       loadedRuntimeKey: null,
-      dropdownProviderIds: QUOTA_PROVIDERS.map((provider) => provider.id),
     });
+    useQuotaStore.setState({ savedDropdownProviderIds: QUOTA_PROVIDERS.map((provider) => provider.id) });
   });
 
   test("cached trackers without a visible readout are invalidated without fetching", async () => {
@@ -185,7 +198,7 @@ describe("the usage task on a credential change", () => {
     await usageTask()();
 
     expect(asked).toEqual([]);
-    expect(useQuotaStore.getState().results).toEqual([]);
+    expect(scope().results).toEqual([]);
   });
 
   test("a saved provider selection does not create visible demand", async () => {
@@ -195,7 +208,7 @@ describe("the usage task on a credential change", () => {
       fetchQuotas: (async (ids: string[]) => { asked.push(ids); return true; }) as never,
     });
     shown(["ollama-cloud", "claude"]);
-    useQuotaStore.setState({ dropdownProviderIds: ["ollama-cloud"] });
+    useQuotaStore.setState({ savedDropdownProviderIds: ["ollama-cloud"] });
 
     await usageTask()();
 
@@ -226,13 +239,13 @@ describe("the usage task on a credential change", () => {
       }) as never,
     });
     shown(["ollama-cloud"]);
-    useQuotaStore.setState({ loadedRuntimeKey: 'local', lastUpdated: 123 });
+    seedScope({ loadedRuntimeKey: "local", lastUpdated: 123 });
 
     await usageTask()();
 
     expect(invalidate).toBeUndefined();
-    expect(useQuotaStore.getState().results).toEqual([]);
-    expect(useQuotaStore.getState().loadedRuntimeKey).toBeNull();
-    expect(useQuotaStore.getState().lastUpdated).toBeNull();
+    expect(scope().results).toEqual([]);
+    expect(scope().loadedRuntimeKey).toBeNull();
+    expect(scope().lastUpdated).toBeNull();
   });
 });

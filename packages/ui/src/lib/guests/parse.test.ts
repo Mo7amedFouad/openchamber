@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import type { JsonValue } from '@openchamber/sdk';
 
 import { browserProviderGuests } from './browser-providers.ts';
 import { parseGuestCatalogJson, parseInstalledGuestJson } from './parse.ts';
+import { mayGuestShowOnPhone } from './phone.ts';
 import { enabledGuestSurfaces } from './surfaces.ts';
 
 /** The readable rows, or null when any row was not readable. */
@@ -11,10 +13,63 @@ const readGuests = (json: string) => {
 };
 
 describe('parseGuestCatalogJson', () => {
+  test('preserves tool input declarations and drops invalid input options without losing the result card', () => {
+    const guest = { id: 'recipe', name: 'Recipes', icon: 'code-box', capabilities: { requested: [], granted: [] } };
+    const card = { match: 'recipe_run', output: 'card', card: { title: '{output.title}' } };
+    const input = { inputCode: { field: ' script ', language: 'javascript' }, hideInputPreview: true };
+    const [valid, invalid] = readGuests(JSON.stringify({ guests: [
+      { ...guest, tools: [{ ...card, ...input }] },
+      { ...guest, id: 'recipe-older-client', tools: [
+        { ...card, inputCode: { fields: ['script'], language: 'javascript' }, hideInputPreview: 'yes' },
+        { ...card, match: 'recipe_legacy', inputCode: { field: '__proto__', language: 'javascript' }, hideInputPreview: true },
+      ] },
+    ] })) ?? [];
+    expect(valid?.tools).toEqual([{ ...card, ...input }]);
+    expect(invalid?.tools?.[0]?.inputCode).toBeUndefined();
+    expect(invalid?.tools?.[0]?.hideInputPreview).toBeUndefined();
+    expect(invalid?.tools?.[0]?.card).toEqual(card.card);
+    expect(invalid?.tools?.[1]?.inputCode).toBeUndefined();
+    expect(invalid?.tools?.[1]?.hideInputPreview).toBe(true);
+    expect(invalid?.tools?.[1]?.card).toEqual(card.card);
+  });
+
   test('a block keeps whether its frame answers', () => {
     const block = { name: 'Card', description: 'Asks', args: ['title'], entry: 'card.html', answers: true };
     const guest = { id: 'hello', name: 'Hello', icon: 'window', capabilities: { requested: [], granted: [] }, source: 'path', blocks: [block] };
     expect(readGuests(JSON.stringify({ guests: [guest] }))?.[0]?.blocks?.[0]?.answers).toBe(true);
+  });
+
+  test('a row keeps its phone opt-in, and the phone shows only what opted in', () => {
+    const guest = { id: 'hello', name: 'Hello', icon: 'window', entry: 'index.html', pageEntry: 'page.html', capabilities: { requested: [], granted: [] }, source: 'path' };
+    const [optedIn, plain, odd] = readGuests(JSON.stringify({ guests: [
+      { ...guest, entryMobile: true, pageMobile: true },
+      guest,
+      { ...guest, id: 'odd', entryMobile: 'yes' },
+    ] })) ?? [];
+    expect(optedIn && [mayGuestShowOnPhone(optedIn, 'panel'), mayGuestShowOnPhone(optedIn, 'page')]).toEqual([true, true]);
+    expect(plain && [mayGuestShowOnPhone(plain, 'panel'), mayGuestShowOnPhone(plain, 'page')]).toEqual([false, false]);
+    // A value it cannot read drops the opt-in, never the row.
+    expect(odd?.id).toBe('odd');
+    expect(odd?.entryMobile).toBeUndefined();
+  });
+
+  test('a row keeps its provider logos, and logos it cannot read cost only themselves', () => {
+    const guest = { id: 'hello', name: 'Hello', icon: 'window', capabilities: { requested: [], granted: [] }, source: 'path' };
+    expect(readGuests(JSON.stringify({ guests: [{ ...guest, providerLogos: { acme: 'logos/acme.svg' } }] }))?.[0]?.providerLogos)
+      .toEqual({ acme: 'logos/acme.svg' });
+
+    const unreadable = readGuests(JSON.stringify({ guests: [{ ...guest, providerLogos: { acme: '../acme.svg' } }] }))?.[0];
+    expect(unreadable?.id).toBe('hello');
+    expect(unreadable?.providerLogos).toBeUndefined();
+  });
+
+  test('a row keeps its URL schemes, and a reserved scheme costs only the list', () => {
+    const guest = { id: 'hello', name: 'Hello', icon: 'window', capabilities: { requested: ['urlSchemes'], granted: ['urlSchemes'] }, source: 'path' };
+    expect(readGuests(JSON.stringify({ guests: [{ ...guest, urlSchemes: ['slack', 'zoommtg'] }] }))?.[0]?.urlSchemes).toEqual(['slack', 'zoommtg']);
+
+    const reserved = readGuests(JSON.stringify({ guests: [{ ...guest, urlSchemes: ['slack', 'javascript'] }] }))?.[0];
+    expect(reserved?.id).toBe('hello');
+    expect(reserved?.urlSchemes).toBeUndefined();
   });
 
   test('one row it cannot read keeps the others and is listed by name', () => {
@@ -269,6 +324,53 @@ describe('parseGuestCatalogJson', () => {
     expect(readGuests(JSON.stringify({ guests: [guest({ tools: [{ match: 'x', output: 'html' }] })] }))).toBeNull();
   });
 
+  test('keeps a declared card as the SDK admits it, and refuses one it would not', () => {
+    const guest = (extra: { [key: string]: JsonValue }) => ({
+      id: 'hello',
+      name: 'Hello',
+      icon: 'window',
+      entry: 'panel/index.html',
+      capabilities: { requested: [], granted: [] },
+      ...extra,
+    });
+    const card = {
+      label: '{output.key} · {output.type}',
+      title: '{output.summary}',
+      status: { value: '{output.status}', tones: { 'In Progress': 'info', Blocked: 'error', Done: 'success', Stale: 'warning', Open: 'neutral' } },
+      fields: Array.from({ length: 8 }, (_unused, index) => ({ label: `Field ${index}`, value: `{output.fields.${index}}` })),
+      link: { label: 'Open', url: 'https://{settings.site}/browse/{output.key}' },
+    };
+    const tools = (value: JsonValue) => [{ match: 'jira_get_issue', output: 'card', card: value }];
+    expect(readGuests(JSON.stringify({ guests: [guest({ tools: tools(card) })] }))).toEqual([guest({ tools: tools(card) })]);
+
+    const refusedCards: JsonValue[] = [
+      { ...card, html: '<b>x</b>' },
+      { ...card, title: 'no placeholder' },
+      { ...card, title: '{input.key}' },
+      { ...card, status: { value: '{output.status}', tones: { Done: 'green' } } },
+      { ...card, link: { label: 'Open', url: 'http://tracker.example/{output.key}' } },
+      { ...card, link: { label: 'Open', url: 'javascript:{output.key}' } },
+      { ...card, link: { label: 'Open', url: 'https://user:{output.key}@tracker.example/' } },
+      { link: card.link },
+      {},
+    ];
+    for (const refused of refusedCards) {
+      expect(readGuests(JSON.stringify({ guests: [guest({ tools: tools(refused) })] }))).toBeNull();
+    }
+  });
+
+  test('keeps the setting values card links read, and a malformed slice costs only itself', () => {
+    const guest = { id: 'hello', name: 'Hello', icon: 'window', capabilities: { requested: [], granted: [] }, source: 'path' };
+    const read = (toolLinkSettings: JsonValue) => readGuests(JSON.stringify({ guests: [{ ...guest, toolLinkSettings }] }))?.[0];
+    expect(read({ site: 'acme.example', org: 'acme' })?.toolLinkSettings).toEqual({ site: 'acme.example', org: 'acme' });
+    const malformedSlices: JsonValue[] = [{ site: '' }, { site: 42 }, { site: 'x'.repeat(2001) }, { 'Not An Id': 'x' }, ['acme.example'], 'acme.example'];
+    for (const malformed of malformedSlices) {
+      const row = read(malformed);
+      expect(row?.id).toBe('hello');
+      expect(row?.toolLinkSettings).toBeUndefined();
+    }
+  });
+
   test('keeps a status section without a panel entry and drops an out-of-range height', () => {
     const row = { id: 'git-graph', name: 'Git graph', icon: 'git-commit', capabilities: { requested: [], granted: [] } };
     expect(readGuests(JSON.stringify({ guests: [{ ...row, statusEntry: 'status/index.html', statusTitle: 'Commits', statusHeight: 160 }] })))
@@ -398,6 +500,20 @@ describe('session events on a catalog row', () => {
   });
 });
 
+describe('marks on a catalog row', () => {
+  test('keeps that an extension asks to show marks, and reads a row that says it another way as one that does not', () => {
+    const row = (id: string, marks: JsonValue) => ({
+      id, name: id, icon: 'flag',
+      capabilities: { requested: ['service', 'marks'], granted: ['service', 'marks'] },
+      service: { runtime: 'host', granted: true },
+      marks,
+    });
+    const guests = readGuests(JSON.stringify({ guests: [row('ci', true), row('off', false), row('newer', { rows: ['session'] })] })) ?? [];
+    expect(guests.map((guest) => [guest.id, guest.marks])).toEqual([['ci', true], ['off', undefined], ['newer', undefined]]);
+    expect(guests[0]?.capabilities.granted).toEqual(['service', 'marks']);
+  });
+});
+
 describe('notification channels on a catalog row', () => {
   test('keeps the channel a service declares, and drops a malformed slice without the row', () => {
     const slice = { label: 'Slack', instances: { kind: 'fixed', origin: 'https://slack.com' }, token: { scheme: 'bearer', username: false, scopes: ['chat:write'] } };
@@ -427,5 +543,51 @@ test('reads an OpenCode service role and its approval capability from the catalo
     guests: [row],
     opencodePlugins: null,
     unreadable: [],
+  });
+});
+
+describe('links on a catalog row', () => {
+  const links = {
+    action: 'open',
+    keys: ['DEMO'],
+    urls: {
+      origin: 'https://tasks.example.com',
+      identifierPattern: '^[A-Za-z][A-Za-z0-9_]{0,31}-\\d{1,16}$',
+      patterns: [{ path: '^/tasks/([A-Za-z][A-Za-z0-9_]{0,31}-\\d{1,16})(?:/|$)' }],
+      itemTemplate: '/tasks/{id}',
+    },
+  };
+  type LinksJson = Omit<typeof links, 'urls'> & { urls: typeof links.urls | null };
+  const row = (value: LinksJson) => ({ guest: { id: 'tasks', name: 'Tasks', icon: 'task', capabilities: { requested: ['links'], granted: ['links'] }, links: value } });
+
+  test('reads the compiled links the server serves', () => {
+    expect(parseInstalledGuestJson(JSON.stringify(row(links)))?.links).toEqual({ ...links, action: 'open' });
+  });
+
+  test('keeps a wildcard origin in an engine that writes * in a host as %2A, as Chromium does', () => {
+    const native = Object.getOwnPropertyDescriptor(URL.prototype, 'origin');
+    const nativeOrigin = native?.get;
+    if (!native || !nativeOrigin) throw new Error('URL.prototype.origin has no getter here');
+    Object.defineProperty(URL.prototype, 'origin', { ...native, get(this: URL) { return String(nativeOrigin.call(this)).replace('*', '%2A'); } });
+    try {
+      const wildcard = { ...links, urls: { ...links.urls, origin: 'https://*.example.com' } };
+      expect(parseInstalledGuestJson(JSON.stringify(row(wildcard)))?.links?.urls?.origin).toBe('https://*.example.com');
+    } finally {
+      Object.defineProperty(URL.prototype, 'origin', native);
+    }
+  });
+
+  test('a links value this build cannot read drops the links, never the row', () => {
+    for (const broken of [
+      { ...links, keys: ['proj'] },
+      { ...links, action: 'jump' },
+      { ...links, urls: { ...links.urls, origin: 'http://tasks.example.com' } },
+      { ...links, urls: { ...links.urls, itemTemplate: '/{segment}/{id}' } },
+      { ...links, keys: [], urls: null },
+    ]) {
+      const parsed = parseInstalledGuestJson(JSON.stringify(row(broken)));
+      expect(parsed?.id).toBe('tasks');
+      expect(parsed?.links).toBeUndefined();
+    }
   });
 });

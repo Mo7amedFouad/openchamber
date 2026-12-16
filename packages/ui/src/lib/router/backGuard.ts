@@ -1,15 +1,23 @@
 import type { AppRouteState } from './serializeRoute';
 
-/**
- * The mobile web shell keeps one history entry above the page while a layer is
- * open, so Back lands in the app and closes that layer. The entry repeats the
- * URL under it and only ever sits on top of the stack. A route written while it
- * is there goes under it: a guard buried between two routes would be an empty
- * Back press later. A replacement rewrites the guard's own URL: it corrects a
- * route to what that route resolves to, and the entry under the guard resolves
- * the same way when Back reaches it.
- */
 const BACK_GUARD_KEY = '__openchamberBackGuard';
+const ROUTE_POSITION_KEY = '__openchamberRoutePosition';
+
+export function routeHistoryPosition(): number | undefined {
+  const position: unknown = window.history.state?.[ROUTE_POSITION_KEY];
+  return typeof position === 'number' ? position : undefined;
+}
+
+export function initializeRouteHistoryPosition(): void {
+  if (routeHistoryPosition() === undefined) {
+    window.history.replaceState({ ...window.history.state, [ROUTE_POSITION_KEY]: 0 }, '');
+  }
+}
+
+function nextRoutePosition(): number {
+  initializeRouteHistoryPosition();
+  return (routeHistoryPosition() ?? 0) + 1;
+}
 
 type BackGuardState = { [BACK_GUARD_KEY]?: boolean };
 
@@ -19,14 +27,27 @@ export function isBackGuardEntry(): boolean {
 }
 
 export function pushBackGuard(): void {
-  window.history.pushState({ [BACK_GUARD_KEY]: true }, '');
+  window.history.pushState({ [BACK_GUARD_KEY]: true, [ROUTE_POSITION_KEY]: nextRoutePosition() }, '');
+}
+
+const PREVIEW_FRAME_KEY = '__openchamberPreviewFrame';
+
+type PreviewFrameState = { [PREVIEW_FRAME_KEY]?: string };
+
+export function pushPreviewFrameGuard(id: string): void {
+  window.history.pushState({ [BACK_GUARD_KEY]: true, [PREVIEW_FRAME_KEY]: id, [ROUTE_POSITION_KEY]: nextRoutePosition() }, '');
+}
+
+export function isPreviewFrameGuard(id: string): boolean {
+  const state: PreviewFrameState | null = window.history.state;
+  return state?.[PREVIEW_FRAME_KEY] === id;
 }
 
 export function pushRouteEntry(state: { route?: AppRouteState }, url: string): void {
   if (!isBackGuardEntry()) {
-    window.history.pushState(state, '', url);
+    window.history.pushState({ ...state, [ROUTE_POSITION_KEY]: nextRoutePosition() }, '', url);
     return;
   }
-  window.history.replaceState(state, '', url);
+  window.history.replaceState({ ...state, [ROUTE_POSITION_KEY]: routeHistoryPosition() }, '', url);
   pushBackGuard();
 }

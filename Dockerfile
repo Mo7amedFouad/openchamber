@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM oven/bun:1.4.4 AS base
+FROM oven/bun:1.4.5 AS base
 WORKDIR /app
 
 FROM base AS deps
@@ -12,7 +12,7 @@ COPY packages/electron/package.json ./packages/electron/
 COPY packages/vscode/package.json ./packages/vscode/
 COPY packages/mobile/package.json ./packages/mobile/
 COPY packages/sdk/package.json ./packages/sdk/
-
+COPY packages/account-core/package.json ./packages/account-core/
 RUN bun install --frozen-lockfile --ignore-scripts
 
 FROM deps AS builder
@@ -24,9 +24,16 @@ COPY . .
 RUN bun run --cwd packages/sdk build
 RUN bun run build:web
 
-FROM oven/bun:1.4.4 AS runtime
+FROM node:26-slim AS node-runtime
+
+FROM oven/bun:1.4.5 AS runtime
 ARG TARGETARCH
 WORKDIR /home/openchamber
+
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-runtime /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+  && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
   bash \
@@ -45,6 +52,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   iproute2 \
   jq \
   less \
+  libatomic1 \
   lsof \
   build-essential \
   openssh-client \
@@ -65,12 +73,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   vim \
   wget \
   zip \
-  && rm -rf /var/lib/apt/lists/*
-
-# Node.js 22 LTS - apt's nodejs (20.x) is too old for openchamber (>=22) and
-# oh-my-opencode deps like posthog-node (>=22.22.0)
-RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
-  && apt-get update && apt-get install -y --no-install-recommends nodejs \
   && rm -rf /var/lib/apt/lists/*
 
 # ---------- Headless browser (Chromium + Xvfb + fonts) ----------
@@ -162,7 +164,7 @@ ENV NPM_CONFIG_PREFIX=/home/openchamber/.npm-global
 ENV PATH=${NPM_CONFIG_PREFIX}/bin:${PATH}
 
 RUN npm config set prefix /home/openchamber/.npm-global && mkdir -p /home/openchamber/.npm-global && \
-  mkdir -p /home/openchamber/.local /home/openchamber/.config /home/openchamber/.ssh && \
+  mkdir -p /home/openchamber/.local /home/openchamber/.config /home/openchamber/.ssh /home/openchamber/workspaces && \
   npm install -g @opencode/cli@2.2.6 && \
   npm install -g \
     typescript tsx \
@@ -194,8 +196,7 @@ COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/packages/web/package.json ./packages/web/package.json
 COPY --from=builder /app/packages/sdk/package.json ./packages/sdk/package.json
 COPY --from=builder /app/packages/sdk/dist ./packages/sdk/dist
-COPY --from=builder /app/packages/web/bin ./packages/web/bin
-COPY --from=builder /app/packages/web/server ./packages/web/server
+COPY --from=builder /app/packages/web/build ./packages/web/build
 COPY --from=builder /app/packages/web/dist ./packages/web/dist
 
 EXPOSE 3000

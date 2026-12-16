@@ -6,12 +6,12 @@ import {
   isNewSetting,
   resetNewSettingsBadgeCacheForTests,
 } from './newSettings';
-import { SETTINGS_ANCHOR_PAGES, type SettingsSearchAvailabilityContext } from './search';
+import { isSettingsAnchorAvailable, SETTINGS_ANCHOR_PAGES, type SettingsSearchAvailabilityContext } from './search';
 
 const runtimeCtx: SettingsSearchAvailabilityContext = {
   isVSCode: false, isWeb: true, isDesktop: false, isMobile: false,
   isDesktopLocalOrigin: false, isMac: false, isWindows: false, isLinux: false,
-  routingAvailable: false, enterpriseMode: false, jevBlockedByEnterprise: false,
+  routingAvailable: false, enterpriseMode: false, jevBlockedByEnterprise: false, accountsAvailable: false,
 };
 const getNewSettingPages = () => getPages(runtimeCtx);
 const acknowledgeNewSettingPage = (page: Parameters<typeof acknowledgePage>[0]) => acknowledgePage(page, runtimeCtx);
@@ -65,6 +65,14 @@ afterAll(() => {
 });
 
 describe('new settings badge', () => {
+  test('the outbound proxy anchor requires explicit support from the host', () => {
+    const anchor = 'general.outbound-proxy';
+    expect(isSettingsAnchorAvailable(anchor, runtimeCtx)).toBe(false);
+    expect(isSettingsAnchorAvailable(anchor, { ...runtimeCtx, outboundProxySupported: false })).toBe(false);
+    expect(isSettingsAnchorAvailable(anchor, { ...runtimeCtx, outboundProxySupported: true })).toBe(true);
+    expect(isSettingsAnchorAvailable(anchor, { ...runtimeCtx, outboundProxySupported: true, enterpriseMode: true })).toBe(false);
+  });
+
   test('unavailable controls stay pending when their page is opened', () => {
     startFromBaseline(baselineWithout('appearance.dock-badge', 'appearance.language'));
     expect(getPages(runtimeCtx)).toEqual(['appearance']);
@@ -74,8 +82,8 @@ describe('new settings badge', () => {
     expect(storedBaseline()).not.toContain('appearance.dock-badge');
 
     const macCtx = { ...runtimeCtx, isDesktop: true, isWeb: false, isMac: true };
-    expect(getPages(macCtx)).toEqual(['appearance']);
-    acknowledgePage('appearance', macCtx);
+    expect(getPages(macCtx)).toEqual(['general']);
+    acknowledgePage('general', macCtx);
     expect(getPages(macCtx)).toEqual([]);
     resetNewSettingsBadgeCacheForTests();
     expect(getPages(macCtx)).toEqual([]);
@@ -84,10 +92,10 @@ describe('new settings badge', () => {
   test('a page with only unavailable new controls has no badge and cannot acknowledge them', () => {
     startFromBaseline(baselineWithout('appearance.dock-badge'));
     expect(getPages(runtimeCtx)).toEqual([]);
-    acknowledgePage('appearance', runtimeCtx);
+    acknowledgePage('general', runtimeCtx);
     expect(storedBaseline()).not.toContain('appearance.dock-badge');
     resetNewSettingsBadgeCacheForTests();
-    expect(getPages({ ...runtimeCtx, isDesktop: true, isMac: true })).toEqual(['appearance']);
+    expect(getPages({ ...runtimeCtx, isDesktop: true, isMac: true })).toEqual(['general']);
   });
 
   test('VS Code cannot announce or acknowledge controls from an unavailable page', () => {
@@ -113,18 +121,18 @@ describe('new settings badge', () => {
   });
 
   test('several releases of added controls are all new at once', () => {
-    startFromBaseline(baselineWithout('voice.playback', 'chat.activity-default'));
+    startFromBaseline(baselineWithout('voice.playback', 'chat.keep-earlier-replies'));
 
     expect(getNewSettingPages().sort()).toEqual(['chat', 'voice']);
   });
 
   test('opening a page acknowledges only that page', () => {
-    startFromBaseline(baselineWithout('voice.playback', 'chat.activity-default'));
+    startFromBaseline(baselineWithout('voice.playback', 'chat.keep-earlier-replies'));
 
     acknowledgeNewSettingPage('chat');
 
     expect(getNewSettingPages()).toEqual(['voice']);
-    expect(storedBaseline()).toContain('chat.activity-default');
+    expect(storedBaseline()).toContain('chat.keep-earlier-replies');
     expect(storedBaseline()).not.toContain('voice.playback');
 
     resetNewSettingsBadgeCacheForTests();

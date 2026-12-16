@@ -121,13 +121,8 @@ const CheckRunDetails: React.FC<{
   );
 };
 
-/**
- * A change request's check runs, each opening to its output, failed
- * annotations and steps. Shared by the PR panel and the board's checks dialog.
- */
 export const CheckRunList: React.FC<{
   runs: CIRun[];
-  /** The clock running checks count their time against. */
   now: number;
   expansion: CheckRunExpansion;
   formatTimestamp: (value?: string) => string;
@@ -136,7 +131,7 @@ export const CheckRunList: React.FC<{
     {runs.map((run, idx) => {
       const runKey = `${run.id ?? 'run'}:${run.name}:${idx}`;
       const isRunning = run.status === 'in_progress';
-      const isQueued = run.status === 'queued';
+      const isWaiting = run.status === 'queued' || run.status === 'manual';
       const failed = isFailedConclusion(run.conclusion);
       const expanded = expansion.runs.has(runKey);
       const hasDetails = Boolean(
@@ -159,7 +154,7 @@ export const CheckRunList: React.FC<{
           >
             {isRunning ? (
               <Spinner className="size-4 shrink-0 text-[var(--status-warning)]" />
-            ) : isQueued ? (
+            ) : isWaiting ? (
               <Icon name="time" className="size-4 shrink-0 text-muted-foreground" />
             ) : failed ? (
               <Icon name="close-circle" className="size-4 shrink-0 text-[var(--status-error)]" />

@@ -15,13 +15,6 @@ type McpRuntimeDiagnosticMap = Record<string, McpRuntimeDiagnostic>;
 const EMPTY_STATUS: McpStatusMap = {};
 const EMPTY_DIAGNOSTICS: McpRuntimeDiagnosticMap = {};
 
-type McpHealth = {
-  connected: number;
-  total: number;
-  hasFailed: boolean;
-  hasAuthRequired: boolean;
-};
-
 const normalizeDirectory = (directory: string | null | undefined): string | null => {
   if (typeof directory !== 'string') return null;
   const trimmed = directory.trim();
@@ -32,14 +25,8 @@ const normalizeDirectory = (directory: string | null | undefined): string | null
 
 const toKey = (directory: string | null | undefined): string => normalizeDirectory(directory) ?? '__global__';
 
-export const computeMcpHealth = (status: McpStatusMap | null | undefined): McpHealth => {
-  const entries = Object.entries(status ?? {});
-  const connected = entries.filter(([, s]) => s?.status.status === 'connected').length;
-  const total = entries.length;
-  const hasFailed = entries.some(([, s]) => s?.status.status === 'failed');
-  const hasAuthRequired = entries.some(([, s]) => s?.status.status === 'needs_auth');
-  return { connected, total, hasFailed, hasAuthRequired };
-};
+const resolveDirectory = (directory?: string | null) =>
+  normalizeDirectory(directory === undefined ? useDirectoryStore.getState().currentDirectory : directory);
 
 type RefreshOptions = {
   directory?: string | null;
@@ -47,13 +34,17 @@ type RefreshOptions = {
 };
 
 const ensureFreshInFlight = new Map<string, Promise<void>>();
-// Bumped on every runtime switch. Status is keyed by directory alone and two
-// instances can hold the same project path, so a request already in flight for
-// the previous instance would otherwise write its servers over the new one's.
 let mcpGeneration = 0;
-// Bumped per directory when its status is forgotten, so a read that started
-// before OpenCode stopped the directory cannot write the status back.
 const forgetGenerations = new Map<string, number>();
+let statusRead = 0;
+const fullStatusReads = new Map<string, number>();
+const confirmedStatusReads = new WeakMap<McpServerStatus, number>();
+
+function directoryWasRetired(key: string) {
+  const generation = mcpGeneration;
+  const forgotten = forgetGenerations.get(key);
+  return () => generation !== mcpGeneration || forgotten !== forgetGenerations.get(key);
+}
 
 type TestConnectionResult = {
   status?: McpServerStatus;
@@ -66,47 +57,20 @@ interface McpStore {
   diagnosticsByDirectory: Record<string, McpRuntimeDiagnosticMap>;
   loadingKeys: Record<string, boolean>;
   lastErrorKeys: Record<string, string | null>;
-  /** When each directory's status was last fetched successfully. */
   refreshedAtKeys: Record<string, number>;
 
   getStatusForDirectory: (directory?: string | null) => McpStatusMap;
   getDiagnosticForDirectory: (directory?: string | null) => McpRuntimeDiagnosticMap;
   getErrorForDirectory: (directory?: string | null) => string | null;
   refresh: (options?: RefreshOptions) => Promise<void>;
-  /**
-   * Refresh only when the directory has no status yet or the last successful
-   * fetch is older than `maxAgeMs`. Mount-time consumers use this so a panel
-   * that remounts on every session switch does not refetch on every switch.
-   */
   ensureFresh: (options: RefreshOptions & { maxAgeMs: number }) => Promise<void>;
-  /**
-   * Re-read a directory whose status is already held, after OpenCode announced
-   * a change there. A directory nobody asked about is left alone: reading it
-   * would make OpenCode start it, MCP servers included.
-   */
   refreshIfHeld: (directory: string) => Promise<void>;
-  /**
-   * OpenCode stopped this directory's servers. The held status describes
-   * servers that are gone, and keeping it would make the shutdown's own
-   * announcements re-read the directory, which starts it again. A surface that
-   * shows the directory later reads it afresh.
-   */
   forgetDirectory: (directory: string) => void;
   connect: (name: string, directory?: string | null) => Promise<void>;
+  reconnectSavedOAuth: (name: string, directory: string, integrationID: string, signal: AbortSignal) => Promise<void>;
   disconnect: (name: string, directory?: string | null) => Promise<void>;
-  /**
-   * The on/off switch. A disconnect alone lasts only until OpenCode starts the
-   * directory again (after an idle hour, a restart), so a configured server is
-   * turned off in the config file that defines it, where OpenCode keeps it off.
-   * A server no config file defines can only be disconnected.
-   */
   setEnabled: (name: string, enabled: boolean, directory?: string | null) => Promise<void>;
   testConnection: (name: string, directory?: string | null) => Promise<TestConnectionResult>;
-  /**
-   * MCP status is keyed by directory alone, and two instances can hold the same
-   * project path — so on a switch the previous instance's servers would be
-   * reported for the new one. Drop everything and let consumers re-ask.
-   */
   resetForRuntimeSwitch: () => void;
 }
 
@@ -121,6 +85,7 @@ export const useMcpStore = create<McpStore>()(
     resetForRuntimeSwitch: () => {
       mcpGeneration += 1;
       ensureFreshInFlight.clear();
+      fullStatusReads.clear();
       set({
         byDirectory: {},
         diagnosticsByDirectory: {},
@@ -131,22 +96,22 @@ export const useMcpStore = create<McpStore>()(
     },
 
     getStatusForDirectory: (directory) => {
-      const key = toKey(directory ?? useDirectoryStore.getState().currentDirectory);
+      const key = toKey(resolveDirectory(directory));
       return get().byDirectory[key] ?? EMPTY_STATUS;
     },
 
     getDiagnosticForDirectory: (directory) => {
-      const key = toKey(directory ?? useDirectoryStore.getState().currentDirectory);
+      const key = toKey(resolveDirectory(directory));
       return get().diagnosticsByDirectory[key] ?? EMPTY_DIAGNOSTICS;
     },
 
     getErrorForDirectory: (directory) => {
-      const key = toKey(directory ?? useDirectoryStore.getState().currentDirectory);
+      const key = toKey(resolveDirectory(directory));
       return get().lastErrorKeys[key] ?? null;
     },
 
     refresh: async (options) => {
-      const directory = normalizeDirectory(options?.directory ?? useDirectoryStore.getState().currentDirectory);
+      const directory = resolveDirectory(options?.directory);
       const key = toKey(directory);
 
       if (!options?.silent) {
@@ -156,13 +121,18 @@ export const useMcpStore = create<McpStore>()(
         }));
       }
 
-      const generation = mcpGeneration;
-      const forgetGeneration = forgetGenerations.get(key) ?? 0;
-      const isStale = () => generation !== mcpGeneration || (forgetGenerations.get(key) ?? 0) !== forgetGeneration;
+      const isStale = directoryWasRetired(key);
+      const read = ++statusRead;
       try {
         const servers = await opencodeClient.listMcpServers(directory);
-        if (isStale()) return;
-        const data: McpStatusMap = Object.fromEntries(servers.map((server) => [server.name, server]));
+        if (isStale() || read < (fullStatusReads.get(key) ?? 0)) return;
+        fullStatusReads.set(key, read);
+        const confirmed = Object.entries(get().byDirectory[key] ?? {})
+          .filter(([, status]) => (confirmedStatusReads.get(status) ?? 0) > read);
+        const data: McpStatusMap = Object.fromEntries([
+          ...servers.map((server) => [server.name, server] as const),
+          ...confirmed,
+        ]);
 
         set((state) => ({
           byDirectory: { ...state.byDirectory, [key]: data },
@@ -177,7 +147,7 @@ export const useMcpStore = create<McpStore>()(
           refreshedAtKeys: { ...state.refreshedAtKeys, [key]: Date.now() },
         }));
       } catch (error) {
-        if (isStale()) return;
+        if (isStale() || read < (fullStatusReads.get(key) ?? 0)) return;
         const message = error instanceof Error ? error.message : 'Failed to load MCP status';
         set((state) => ({
           loadingKeys: { ...state.loadingKeys, [key]: false },
@@ -187,7 +157,7 @@ export const useMcpStore = create<McpStore>()(
     },
 
     ensureFresh: async ({ maxAgeMs, ...options }) => {
-      const key = toKey(normalizeDirectory(options.directory ?? useDirectoryStore.getState().currentDirectory));
+      const key = toKey(resolveDirectory(options.directory));
       const refreshedAt = get().refreshedAtKeys[key];
       if (refreshedAt !== undefined && Date.now() - refreshedAt < maxAgeMs) return;
       const inFlight = ensureFreshInFlight.get(key);
@@ -209,10 +179,9 @@ export const useMcpStore = create<McpStore>()(
       const normalized = normalizeDirectory(directory);
       if (!normalized) return;
       const key = toKey(normalized);
-      // A read already in flight would write the status back, and the next
-      // announcement would then find it held and start the directory again.
       forgetGenerations.set(key, (forgetGenerations.get(key) ?? 0) + 1);
       ensureFreshInFlight.delete(key);
+      fullStatusReads.delete(key);
       const state = get();
       if (!(key in state.byDirectory) && !(key in state.loadingKeys)) return;
       const without = <T>(record: Record<string, T>) => {
@@ -230,11 +199,13 @@ export const useMcpStore = create<McpStore>()(
     },
 
     connect: async (name, directory) => {
-      const normalized = normalizeDirectory(directory ?? useDirectoryStore.getState().currentDirectory);
+      const normalized = resolveDirectory(directory);
       const key = toKey(normalized);
+      const isStale = directoryWasRetired(key);
       try {
         await opencodeClient.connectMcpServer(name, normalized);
       } catch (error) {
+        if (isStale()) return;
         const message = error instanceof Error ? error.message : 'Connection failed';
         set((state) => ({
           diagnosticsByDirectory: {
@@ -247,50 +218,76 @@ export const useMcpStore = create<McpStore>()(
         }));
         throw error;
       }
-      await get().refresh({ directory: normalized, silent: true });
+      if (!isStale()) await get().refresh({ directory: normalized, silent: true });
+    },
+
+    reconnectSavedOAuth: async (name, directory, integrationID, signal) => {
+      const key = toKey(directory);
+      const isStale = directoryWasRetired(key);
+      const read = ++statusRead;
+      const cached = get().byDirectory[key];
+      const matchesCached = !!cached && Object.hasOwn(cached, name) && cached[name]?.integrationID === integrationID;
+      const servers = await opencodeClient.listMcpServers(directory);
+      if (signal.aborted || isStale()) return;
+      const server = servers.find((entry) => entry.name === name && entry.integrationID === integrationID);
+      if (server?.status.status === 'connected') {
+        const statuses = get().byDirectory[key];
+        const current = statuses && Object.hasOwn(statuses, name) ? statuses[name] : undefined;
+        if (matchesCached && read > (fullStatusReads.get(key) ?? 0)
+          && (!current || read > (confirmedStatusReads.get(current) ?? 0))) {
+          confirmedStatusReads.set(server, read);
+          set((state) => ({
+            byDirectory: { ...state.byDirectory, [key]: { ...state.byDirectory[key], [name]: server } },
+          }));
+        }
+        return;
+      }
+      if (server?.status.status !== 'failed' && server?.status.status !== 'needs_auth') return;
+      const statuses = get().byDirectory[key];
+      const current = statuses && Object.hasOwn(statuses, name) ? statuses[name] : undefined;
+      const newerRead = read < (fullStatusReads.get(key) ?? 0)
+        || (current !== undefined && read < (confirmedStatusReads.get(current) ?? 0));
+      if (newerRead) {
+        const currentStatus = current?.status.status;
+        if (current?.integrationID !== integrationID
+          || (currentStatus !== 'failed' && currentStatus !== 'needs_auth')) return;
+      }
+      await get().connect(name, directory);
     },
 
     disconnect: async (name, directory) => {
-      const normalized = normalizeDirectory(directory ?? useDirectoryStore.getState().currentDirectory);
+      const normalized = resolveDirectory(directory);
+      const generation = mcpGeneration;
       await opencodeClient.disconnectMcpServer(name, normalized);
+      if (generation !== mcpGeneration) return;
       await get().refresh({ directory: normalized, silent: true });
     },
 
     setEnabled: async (name, enabled, directory) => {
-      const normalized = normalizeDirectory(directory ?? useDirectoryStore.getState().currentDirectory);
+      const normalized = resolveDirectory(directory);
       const configStore = useMcpConfigStore.getState();
       const generation = mcpGeneration;
-      // Without the config there is no telling whether the server has a file
-      // to keep it off, and a disconnect alone would not last.
-      if (!await configStore.loadMcpConfigs({ force: true, directory: normalized })) {
+      const loaded = await configStore.loadMcpConfigs({ force: true, directory: normalized });
+      if (generation !== mcpGeneration) return;
+      if (!loaded) {
         throw new Error('Failed to load MCP configs');
       }
-      // The app switched to another instance meanwhile; the same path there is
-      // another machine's config.
-      if (generation !== mcpGeneration) return;
       const configured = useMcpConfigStore.getState().getMcpByName(name, normalized);
       const disabledInConfig = configured?.disabled === true;
       if (configured && disabledInConfig === enabled) {
-        // OpenCode watches the file and starts or stops the server itself.
-        await configStore.updateMcp(name, { disabled: !enabled }, normalized);
+        const result = await configStore.updateMcp(name, { disabled: !enabled }, normalized);
+        if (generation !== mcpGeneration || !result.ok) return;
       }
-      // Switching on a server the config already enables is a reconnect (a
-      // failed one, or one only disconnected). Switching off also disconnects:
-      // a server started by hand while its config says off stays running
-      // through an unchanged file.
       if (enabled && !disabledInConfig) await get().connect(name, normalized);
       else if (!enabled) await get().disconnect(name, normalized);
       else await get().refresh({ directory: normalized, silent: true });
     },
 
     testConnection: async (name, directory) => {
-      const normalized = normalizeDirectory(directory ?? useDirectoryStore.getState().currentDirectory);
+      const generation = mcpGeneration;
+      const normalized = resolveDirectory(directory);
       const key = toKey(normalized);
       const previousStatus = get().getStatusForDirectory(normalized)[name];
-      // Only a server the user turned off goes back off after the test.
-      // Disconnecting leaves a server `disabled` in OpenCode, so doing it to a
-      // failed, unauthorized, pending or not yet read server would switch off
-      // the server the test just started.
       const wasDisabled = previousStatus?.status.status === 'disabled';
       let errorMessage: string | undefined;
       let warningMessage: string | undefined;
@@ -298,6 +295,7 @@ export const useMcpStore = create<McpStore>()(
       try {
         await opencodeClient.connectMcpServer(name, normalized);
       } catch (error) {
+        if (generation !== mcpGeneration) return {};
         errorMessage = error instanceof Error ? error.message : 'Connection failed';
         set((state) => ({
           diagnosticsByDirectory: {
@@ -310,7 +308,9 @@ export const useMcpStore = create<McpStore>()(
         }));
       }
 
+      if (generation !== mcpGeneration) return {};
       await get().refresh({ directory: normalized, silent: true });
+      if (generation !== mcpGeneration) return {};
       const currentStatus = get().getStatusForDirectory(normalized)[name];
       const observedStatus = currentStatus;
 
@@ -321,6 +321,7 @@ export const useMcpStore = create<McpStore>()(
           const message = error instanceof Error ? error.message : 'Disconnect failed';
           warningMessage = `Connection test succeeded, but cleanup disconnect failed: ${message}`;
         }
+        if (generation !== mcpGeneration) return {};
         await get().refresh({ directory: normalized, silent: true });
       }
 

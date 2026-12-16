@@ -31,11 +31,11 @@ Sohbette, komutları açmak için mesajın **ilk** karakteri olarak `/` yazın v
 - `@filename`: bir dosyanın içeriğini ekler
 - `` !`command` ``: bir shell komutunun çıktısını ekler
 
-Yerleşik `init` ve `review` komutları sıfırlanabilir, ama silinemez. OpenChamber'da `/explore` ve `/summary` gibi komutlar da bulunur; tam liste için [Magic Prompts](/magic-prompts/) sayfasına bakın.
+Yerleşik `init` ve `review` komutları sıfırlanabilir, ama silinemez. OpenChamber'da `/explore` ve `/summary` gibi komutlar da bulunur; tam liste için [Magic Prompts](/tr/magic-prompts/) sayfasına bakın.
 
 ## Skill'ler
 
-Bir mesajın herhangi bir yerinde `$` yazınca skill seçici açılır, ardından birini seçin. Agent, yanıt için o skill'in yönergelerini yükler. Kendi skill'inizi yazmak için [Skills](/skills/) sayfasına bakın.
+Bir mesajın herhangi bir yerinde `$` yazınca skill seçici açılır, ardından birini seçin. Agent, yanıt için o skill'in yönergelerini yükler. Kendi skill'inizi yazmak için [Skills](/tr/skills/) sayfasına bakın.
 
 Komutlar ve skill'ler ayrı seçicilere sahiptir; bu yüzden baştaki `/` hiçbir zaman skill'leri, `$` ise hiçbir zaman komutları listelemez.
 
@@ -63,9 +63,24 @@ Sohbet kutusunun yanındaki **+** menüsü bir dosyadan fazlasını ekler:
 - bilgisayarınızdaki dosyalar
 - deponuzdaki issue'lar ve pull request'ler (proje hangisinde barınıyorsa GitHub, GitLab, Gitea, Forgejo ya da Gerrit)
 - Linear bağlıysa Linear issue'ları
-- ekleme sunan kurulu [eklentilerin](/extensions/) görevleri
+- ekleme sunan kurulu [eklentilerin](/tr/extensions/) görevleri
 
-Her biri bir sonraki mesajınızla bağlam olarak gelir; ne yapılacağını mesajınız belirler. Bir görseli yapıştırabilir ya da bir dosyayı doğrudan sohbet kutusuna bırakabilirsiniz.
+Bir görseli yapıştırabilir ya da bir dosyayı doğrudan sohbet kutusuna bırakabilirsiniz. Nasıl gelirse gelsin, her biri metninizde imlecin olduğu yerde bir çipe dönüşür; böylece mesajınız onunla ne yapılacağını söyleyebilir: "bunu şununla karşılaştır". Önizlemek için bir çipe tıklayın. Çipi silerseniz eki artık mesajla gitmez; geri alma ikisini de geri getirir. Bir mesaj yalnızca metninde hâlâ bulunanları gönderir.
+
+Bıraktığın, yapıştırdığın veya seçtiğin Word, PowerPoint, Excel ve OpenDocument dosyalarında (docx, pptx, xlsx, odt, odp, ods) OpenChamber ne yapılacağını sorar. **Olduğu gibi ekle** orijinali OpenCode’un çalıştığı yere koyar ve yoluyla bağlar; ajan onu kendi araçlarıyla açar. **Metne dönüştür** çıkarılan metni gönderir. Her seferinde aynısını seçmek için **Settings → Chat** altında **Office belgeleri** bölümünü kullan. Files panelinden sürüklenen veya `@` ile anılan bir dosya eskisi gibi çalışır.
+
+## Biçimlendirilmiş metni yapıştırma
+
+Biçimlendirilmiş metni, örneğin Word, Outlook, Google Docs veya bir web sayfasından, kopyalayıp sohbet kutusuna yapıştırın. OpenChamber biçimlendirmeyi Markdown olarak (basit işaretlerle düz metin) korur; böylece agent neyi vurguladığınızı görür: kalın, italik, bağlantılar, başlıklar, listeler ve kod blokları. Sohbet kutusunun dosya olarak eklemeyi önerdiği uzun bir yapıştırma da aynı Markdown'ı korur.
+
+Bazı yapıştırmalar düz metin olarak kalır: bir düzenleyiciden veya terminalden kopyalanan kod, hesap tablosu hücreleri ve OpenChamber'ın sohbetinden kopyalanan her şey. Shell modunda (`!` ile başlayan bir mesaj) yapıştırma her zaman düz metindir.
+
+Yalnızca düz metin yapıştırmak için:
+
+- Tarayıcıda Windows ve Linux'ta **Ctrl+Shift+V**, macOS'ta **Cmd+Option+Shift+V** tuşlarına basın (Firefox'ta **Cmd+Shift+V**).
+- Masaüstü uygulamasında Windows ve Linux'ta **Ctrl+Shift+V** tuşlarına basın. Her sistemde sohbet kutusuna sağ tıklayıp **Yapıştır ve Stili Eşleştir** seçeneğini seçebilirsiniz.
+
+OpenChamber, VS Code uzantısında ve telefon uygulamalarında kendi düz metin yapıştırmasını eklemez.
 
 ## Bir shell komutu çalıştırma
 
@@ -83,6 +98,6 @@ Telefonda Enter her zaman yeni satır başlatır. Gönder düğmesi veya **Ctrl/
 
 ## İlgili
 
-- [Skills](/skills/): daha büyük yönerge kümelerini gerektiğinde yükler
-- [Magic Prompts](/magic-prompts/): yerleşik komutlar ve her birinin çalıştığı yer
-- [Git sunucuları](/github/): issue ve pull request ekleyin
+- [Skills](/tr/skills/): daha büyük yönerge kümelerini gerektiğinde yükler
+- [Magic Prompts](/tr/magic-prompts/): yerleşik komutlar ve her birinin çalıştığı yer
+- [Git sunucuları](/tr/github/): issue ve pull request ekleyin

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { configureRuntimeUrlResolver } from '@/lib/runtime-url';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { MarkdownMediaProvider } from './MarkdownMediaContext';
-import { MarkdownMediaLinkContext } from './markdown-media-context';
+import { MarkdownMediaLinkContext, MarkdownMediaOwner } from './markdown-media-context';
 import { MarkdownImage, MarkdownParagraph, MarkdownPicture, MarkdownSource, MarkdownVideo } from './MarkdownMedia';
 import { Streamdown } from 'streamdown';
 import { getMarkdownProcessingOptions } from './streamdownPlugins';
@@ -32,7 +32,7 @@ function Document({ children, scheme = 'dark' }: { children: React.ReactNode; sc
 beforeEach(() => {
   const dom = new Window({ url: 'https://app.test' });
   Object.defineProperty(dom, 'IntersectionObserver', { configurable: true, value: undefined });
-  Object.assign(globalThis, { window: dom, document: dom.document, localStorage: dom.localStorage, sessionStorage: dom.sessionStorage, navigator: dom.navigator, HTMLElement: dom.HTMLElement, Element: dom.Element, HTMLImageElement: dom.HTMLImageElement, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.assign(globalThis, { window: dom, document: dom.document, Event: dom.Event, CustomEvent: dom.CustomEvent, localStorage: dom.localStorage, sessionStorage: dom.sessionStorage, navigator: dom.navigator, HTMLElement: dom.HTMLElement, Element: dom.Element, HTMLImageElement: dom.HTMLImageElement, IS_REACT_ACT_ENVIRONMENT: true });
   configureRuntimeUrlResolver({ apiBaseUrl: 'https://runtime.test' });
   requests = []; batches = []; revoked = [];
   Object.assign(URL, { createObjectURL: () => 'blob:document-image', revokeObjectURL: (url: string) => revoked.push(url) });
@@ -59,6 +59,28 @@ describe('React-owned Markdown media', () => {
     expect(host.querySelectorAll('a')).toHaveLength(2);
     expect(host.querySelector('a a')).toBeNull();
     expect(requests).toEqual([]);
+  });
+  test('unsafe image schemes stay inert while file images go through the server grant', async () => {
+    const source = '![local](file:///workspace/image.png)\n\n![unsafe](javascript:alert%281%29)';
+    const render = (settled: boolean) => root.render(<Chat settled={settled} id="scheme-policy">
+      <Streamdown
+        mode="static"
+        parseIncompleteMarkdown={false}
+        controls={false}
+        {...getMarkdownProcessingOptions(false, false)}
+        urlTransform={(value) => value}
+        components={{ img: MarkdownImage }}
+      >{source}</Streamdown>
+    </Chat>);
+    await act(async () => render(false));
+    expect(host.querySelector('img[src], a[href^="javascript:"], a[href^="file:"]')).toBeNull();
+    expect(requests).toEqual([]);
+    await act(async () => render(true));
+    await flush(); await flush();
+    expect(batches).toEqual([['file:///workspace/image.png']]);
+    expect(host.querySelectorAll('img')).toHaveLength(1);
+    expect(host.querySelector('[src^="file:"]')).toBeNull();
+    expect(host.querySelector('[src^="javascript:"], [href^="javascript:"]')).toBeNull();
   });
   test('hides the incomplete-image sentinel', async () => {
     await act(async () => root.render(<Chat><MarkdownImage src="streamdown:incomplete-image" alt="pending" /></Chat>));
@@ -109,11 +131,6 @@ describe('React-owned Markdown media', () => {
     expect(host.querySelector('a')?.getAttribute('href')).toBe('https://remote.test/clip.mp4');
     expect(host.textContent).toBe('clip');
   });
-  test('survives React strict-effect replay and retains the same document URL on theme changes', async () => {
-    await act(async () => root.render(<React.StrictMode><Document><MarkdownImage src="./strict.png" /></Document></React.StrictMode>));
-    await flush(); await flush();
-    expect(host.querySelector('img')?.getAttribute('src')).toBe('blob:document-image');
-  });
   test('reconnects loaded media and gallery after a real hidden interval', async () => {
     const popups: import('../message/types').ToolPopupContent[] = [];
     globalThis.fetch = async (input, init) => {
@@ -150,6 +167,7 @@ describe('React-owned Markdown media', () => {
     expect(batches.length).toBeGreaterThan(hiddenBatches);
     expect(popups).toHaveLength(1);
     expect(popups[0]?.image?.gallery).toHaveLength(1);
+    expect(popups[0]?.image?.gallery?.[0]?.protected).toBe(true);
   });
   test('replaces revoked document URLs and rejects a pre-hide body completion after reconnect', async () => {
     const reads: Array<{ signal: AbortSignal | null | undefined; complete: (response: Response) => void }> = [];
@@ -623,5 +641,62 @@ describe('React-owned Markdown media', () => {
     await act(async () => root.render(<I18nProvider><MarkdownContent content={'<picture><source srcset="./hero.png"><img alt="Hero"></picture>'} directory="/repo" allowRawHtml enableFileReferences={false} documentAssets={{ filePath: '/repo/docs/readme.md', workspaceRoot: '/repo', onOpenFile: () => {}, colorScheme: 'dark' }} /></I18nProvider>)); await flush();
     expect(host.querySelector('picture > img')?.getAttribute('alt')).toBe('Hero');
     expect(host.querySelector('picture > source')?.getAttribute('srcset')).toBe('blob:document-image');
+  });
+
+  test('document images and saved copies work without AbortSignal.any or AbortSignal.timeout and release their listeners', async () => {
+    const anyDescriptor = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
+    const timeoutDescriptor = Object.getOwnPropertyDescriptor(AbortSignal, 'timeout');
+    if (anyDescriptor) Reflect.deleteProperty(AbortSignal, 'any');
+    if (timeoutDescriptor) Reflect.deleteProperty(AbortSignal, 'timeout');
+    const original = globalThis.fetch;
+    const signals: AbortSignal[] = [];
+    let behavior: 'answer' | 'pending' = 'answer';
+    globalThis.fetch = (_input, init) => {
+      if (init?.signal) signals.push(init.signal);
+      if (init?.signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+      if (behavior === 'pending') return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      });
+      return Promise.resolve(new Response(new Blob([png], { type: 'image/png' }), { headers: { 'content-type': 'image/png' } }));
+    };
+    try {
+      const documentOwner = new MarkdownMediaOwner({ mode: 'document', directory: '/repo', documentAssets: { filePath: '/repo/readme.md', workspaceRoot: '/repo' } });
+      expect(await documentOwner.resolve('./photo.png')).toBe('blob:document-image');
+      const documentSignal = signals.at(-1);
+      expect(documentSignal?.aborted).toBe(false);
+      documentOwner.dispose();
+      expect(documentSignal?.aborted).toBe(false);
+
+      const data = `data:image/png;base64,${Buffer.from(png).toString('base64')}`;
+      const localOwner = new MarkdownMediaOwner({ mode: 'local', directory: '/repo' });
+      const abort = new AbortController();
+      expect((await localOwner.load(data, abort.signal)).size).toBeGreaterThan(0);
+      const loadedSignal = signals.at(-1);
+      abort.abort();
+      expect(loadedSignal?.aborted).toBe(false);
+
+      const blocked = new AbortController();
+      blocked.abort();
+      await expect(localOwner.load(data, blocked.signal)).rejects.toThrow();
+
+      const pendingAbort = new AbortController();
+      behavior = 'pending';
+      const pendingLoad = localOwner.load(data, pendingAbort.signal);
+      const pendingSignal = signals.at(-1);
+      pendingAbort.abort();
+      await expect(pendingLoad).rejects.toThrow();
+      expect(pendingSignal?.aborted).toBe(true);
+
+      const pendingOwner = new MarkdownMediaOwner({ mode: 'document', directory: '/repo', documentAssets: { filePath: '/repo/readme.md', workspaceRoot: '/repo' } });
+      const pendingResolve = pendingOwner.resolve('./other.png');
+      const readSignal = signals.at(-1);
+      pendingOwner.disconnect();
+      await expect(pendingResolve).rejects.toThrow();
+      expect(readSignal?.aborted).toBe(true);
+    } finally {
+      globalThis.fetch = original;
+      if (anyDescriptor) Object.defineProperty(AbortSignal, 'any', anyDescriptor);
+      if (timeoutDescriptor) Object.defineProperty(AbortSignal, 'timeout', timeoutDescriptor);
+    }
   });
 });

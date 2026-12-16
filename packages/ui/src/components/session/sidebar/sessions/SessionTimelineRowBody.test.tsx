@@ -4,6 +4,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { SessionTimelineRowBody } from './SessionTimelineRowBody';
 import { MobileTwoLineLayout } from '@/apps/mobileSidebar/mobileRowParts';
+import { useProjectsStore } from '@/stores/useProjectsStore';
+import { compile } from 'tailwindcss';
+import { resolveSessionRowActionLayout } from './sessionRowLayout';
 
 let browser: Window;
 let root: Root;
@@ -67,6 +70,135 @@ test('an empty detailed line disappears and returns when metadata arrives', asyn
   }
   await act(async () => renderRow(false, true));
   expect(document.querySelector('div.h-4')).not.toBeNull();
+});
+
+test('covered row metadata stays invisible while its menu is open and returns when closed', async () => {
+  const utilities = await compile('@tailwind utilities;');
+  const stylesheet = document.createElement('style');
+  document.head.append(stylesheet);
+  for (const open of [false, true, false]) {
+    const layout = resolveSessionRowActionLayout({
+      isVSCode: false, alwaysShowActions: false, archivedBucket: false,
+      mobileVariant: false, canTrackWork: false, isTimelineRow: true,
+      isOneLineTimelineRow: true, isSessionMenuOpen: open,
+    });
+    stylesheet.textContent = utilities.build(layout.coveredMetaFadeClass.split(' '));
+    await act(async () => renderRow(true, false, {
+      timeSlot: <span data-duration>1m</span>,
+      hideMetaOnHoverClass: layout.coveredMetaFadeClass,
+    }));
+    const duration = document.querySelector('[data-duration]');
+    expect(duration).not.toBeNull();
+    let opacity = 1;
+    for (let node = duration; node; node = node.parentElement) {
+      const value = window.getComputedStyle(node).opacity || '1';
+      opacity *= parseFloat(value) / (value.endsWith('%') ? 100 : 1);
+    }
+    expect(opacity).toBe(open ? 0 : 1);
+  }
+});
+
+// An extension's mark comes and goes while the app runs, so it must not
+// change the row's height: it never opens the second line by itself.
+test('an extension mark opens no second line and rides in the first line until something else opens it', async () => {
+  const marks = <span data-mark>Mark</span>;
+  const order = (line: Element | null | undefined) => Array.from(line?.querySelectorAll('[data-slot]') ?? []).map((node) => node.getAttribute('data-slot'));
+  const slots = {
+    goal: <span data-slot="goal" />,
+    prBadge: <span data-slot="pr" />,
+    marks: <span data-slot="marks" data-mark />,
+    badges: <span data-slot="badges" />,
+  };
+
+  await act(async () => renderRow(false, false, { marks }));
+  expect(document.querySelector('.h-4')).toBeNull();
+  expect(document.querySelector('.h-5 [data-mark]')).not.toBeNull();
+
+  await act(async () => renderRow(false, false, { marks, branchLabel: 'main' }));
+  expect(document.querySelector('.h-4 [data-mark]')).not.toBeNull();
+  expect(document.querySelector('.h-5 [data-mark]')).toBeNull();
+  expect(document.querySelectorAll('[data-mark]')).toHaveLength(1);
+
+  // Right after the PR badge and before the host's own attention marks, on both row forms.
+  await act(async () => renderRow(false, false, slots));
+  expect(order(document.querySelector('.h-4'))).toEqual(['goal', 'pr', 'marks', 'badges']);
+  expect(order(document.querySelector('.h-5'))).toEqual([]);
+  await act(async () => renderRow(true, false, slots));
+  expect(order(document.body)).toEqual(['goal', 'pr', 'marks', 'badges']);
+});
+
+test('a title mark stands right before the title on the first line, with or without a second line', async () => {
+  const titleMark = <span data-title-mark />;
+  for (const overrides of [{ titleMark }, { titleMark, branchLabel: 'main', marks: <span data-mark /> }]) {
+    await act(async () => renderRow(false, false, overrides));
+    // The mark sits in a column as wide as the second line's project mark, so both marks share one axis.
+    const column = document.querySelector('[data-title-mark]')?.parentElement;
+    expect(column?.className).toContain('size-3');
+    expect(column?.parentElement?.className).toContain('h-5');
+    expect(column?.nextElementSibling?.textContent).toBe(title);
+    // The title starts after the column, so its hover fade moves in by the column and the gap.
+    expect(column?.nextElementSibling?.className).toContain('[--oc-actions-inset:1rem]');
+    expect(document.querySelectorAll('[data-title-mark]')).toHaveLength(1);
+  }
+  // A title mark alone opens no second line.
+  await act(async () => renderRow(false, false, { titleMark }));
+  expect(document.querySelector('.h-4')).toBeNull();
+});
+
+test('a branch name opens its line without an icon, and the chevron takes its own place before it', async () => {
+  const toggle = <button data-toggle>Expand</button>;
+  for (const withProject of [false, true]) {
+    await act(async () => renderRow(false, withProject, { branchLabel: 'main' }));
+    expect(document.querySelector('[href="#oc-git-branch"]')).toBeNull();
+  }
+  // The chevron is in the line's flow, so the whole name stays readable after it.
+  await act(async () => renderRow(false, false, { branchLabel: 'main', leadToggle: toggle }));
+  const slot = document.querySelector('[data-toggle]')?.parentElement;
+  expect(slot?.className).not.toContain('absolute');
+  expect(slot?.nextElementSibling?.textContent).toBe('main');
+  // A space's mark shares the chevron's place.
+  await act(async () => renderRow(false, false, { branchLabel: 'Fix login', placeMark: { place: 'space', label: 'Space' }, leadToggle: toggle }));
+  expect(document.querySelector('[data-toggle]')?.parentElement?.querySelector('[href="#oc-instance"]')).not.toBeNull();
+});
+
+test('a zone row prints its project name once there are several projects, and the name gives way before the branch', async () => {
+  const records = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `project-${index}`, path: `/work/p${index}` }));
+  const setProjects = (count: number) => act(async () => useProjectsStore.setState({ projects: records(count) }));
+  const secondLine = () => document.querySelector('div.h-4');
+  const named = { ...project, label: 'openchamber-website' };
+  try {
+    // One project: its icon alone, which speaks the name.
+    await setProjects(1);
+    await act(async () => renderRow(false, true, { project: named, branchLabel: 'main' }));
+    expect(secondLine()?.textContent).toBe('main');
+    expect(secondLine()?.querySelector('[aria-label="openchamber"]')).not.toBeNull();
+
+    // Several: the name, a dot, the branch; the icon no longer repeats the name.
+    await setProjects(2);
+    await act(async () => renderRow(false, true, { project: named, branchLabel: 'main' }));
+    expect(secondLine()?.textContent).toBe('openchamber-website·main');
+    expect(secondLine()?.querySelector('[aria-label="openchamber"]')).toBeNull();
+    const name = Array.from(secondLine()?.querySelectorAll('span') ?? []).find((node) => node.textContent === 'openchamber-website');
+    expect(name?.className).toContain('shrink-[999]');
+    expect(name?.className).toContain('min-w-16');
+
+    // A short name stays whole, and falls back to the folder's name.
+    await act(async () => renderRow(false, true, { project: { ...project, path: '/work/akm' }, branchLabel: 'main' }));
+    expect(secondLine()?.textContent).toBe('akm·main');
+    expect(Array.from(secondLine()?.querySelectorAll('span') ?? []).find((node) => node.textContent === 'akm')?.className).toContain('shrink-0');
+
+    // No dot with nothing after the name, or before what brings its own icon.
+    await act(async () => renderRow(false, true, { project: named }));
+    expect(secondLine()?.textContent).toBe('openchamber-website');
+    await act(async () => renderRow(false, true, { project: named, branchLabel: 'Fix login', placeMark: { place: 'space', label: 'Space' } }));
+    expect(secondLine()?.textContent).toBe('openchamber-websiteFix login');
+
+    // Under its project header a row names no project.
+    await act(async () => renderRow(false, false, { branchLabel: 'main' }));
+    expect(secondLine()?.textContent).toBe('main');
+  } finally {
+    await setProjects(0);
+  }
 });
 
 test('the phone omits an empty line but keeps metadata and its expansion control', async () => {

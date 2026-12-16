@@ -1,6 +1,7 @@
 import React from 'react';
 import { isTerminalEventTarget } from '@/lib/terminalFocus';
-import { useUIStore } from '@/stores/useUIStore';
+import { routeZoomCommand } from '@/lib/zoomCommands';
+import { DEFAULT_EDITOR_FONT_SIZE, useUIStore } from '@/stores/useUIStore';
 
 interface ThemeProviderProps {
   children: React.ReactNode;
@@ -22,6 +23,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
       if (!(event instanceof CustomEvent)) return;
       const action = event.detail;
       if (action !== 'zoom-in' && action !== 'zoom-out' && action !== 'zoom-reset') return;
+      if (routeZoomCommand(action)) return;
       const active = document.activeElement;
       if (active?.tagName === 'WEBVIEW' || active?.closest('webview')) return;
       const state = useUIStore.getState();
@@ -32,7 +34,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
         && active?.closest('[data-chat-input="true"]') == null;
       if (action === 'zoom-reset') {
         if (isTerminal) state.setTerminalFontSize(14);
-        else if (isEditor) state.setEditorFontSize(13);
+        else if (isEditor) state.setEditorFontSize(DEFAULT_EDITOR_FONT_SIZE);
         else state.setFontSize(100);
       } else if (isTerminal) {
         state.setTerminalFontSize(state.terminalFontSize + (action === 'zoom-in' ? 1 : -1));

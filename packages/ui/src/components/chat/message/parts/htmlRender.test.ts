@@ -6,10 +6,12 @@ import {
     buildHtmlRenderDocument,
     clampHtmlRenderHeight,
     htmlRenderFileName,
+    htmlRenderSchemeCss,
     htmlRenderSubmitReply,
     htmlRenderTheme,
     readHtmlRenderFrameMessage,
     type HtmlRenderTheme,
+    withPageNote,
 } from './htmlRender';
 
 const theme: HtmlRenderTheme = {
@@ -147,12 +149,14 @@ describe('readHtmlRenderFrameMessage', () => {
             .toEqual({ kind: 'open-link', url: 'https://example.com/a' });
     });
 
-    test('reads a Cmd or Ctrl chord the page passed on, and nothing more', () => {
-        const chord = { key: 'k', code: 'KeyK', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, repeat: false };
-        expect(readHtmlRenderFrameMessage({ data: { type: 'openchamber:html-render:key', ...chord, extra: 'dropped' } }))
-            .toEqual({ kind: 'key', chord });
-        // Plain typing never reaches the app's single-key shortcuts.
-        expect(readHtmlRenderFrameMessage({ data: { type: 'openchamber:html-render:key', ...chord, metaKey: false } })).toBeNull();
+    test('frame messages cannot start or complete an app shortcut', () => {
+        for (const [metaKey, ctrlKey] of [[true, false], [false, true], [false, false]]) {
+            for (const key of ['k', 'a']) {
+                const data = { type: 'openchamber:html-render:key', key, code: `Key${key.toUpperCase()}`,
+                    metaKey, ctrlKey, shiftKey: false, altKey: false, repeat: false };
+                expect(readHtmlRenderFrameMessage({ data })).toBeNull();
+            }
+        }
     });
 
     test('reads a selection the page reports, trimmed, and its cleared form', () => {
@@ -162,6 +166,14 @@ describe('readHtmlRenderFrameMessage', () => {
         const none = { top: 0, left: 0, width: 0, height: 0 };
         expect(readHtmlRenderFrameMessage({ data: { type: 'openchamber:html-render:selection', text: '', rect: none } }))
             .toEqual({ kind: 'selection', text: '', rect: none });
+    });
+
+    test('reads editor dismissal only on an empty selection', () => {
+        const data = { type: 'openchamber:html-render:selection', text: '', rect: { top: 0, left: 0, width: 0, height: 0 }, dismiss: true };
+        expect(readHtmlRenderFrameMessage({ data })).toEqual({ kind: 'selection', text: '', rect: data.rect, dismiss: true });
+        expect(readHtmlRenderFrameMessage({ data: { ...data, text: 'prose' } }))
+            .toEqual({ kind: 'selection', text: 'prose', rect: data.rect });
+        expect(readHtmlRenderFrameMessage({ data: { ...data, dismiss: 'true' } })).toBeNull();
     });
 
     test('rejects a malformed or oversized selection', () => {
@@ -272,5 +284,95 @@ describe('htmlRenderTheme', () => {
         const { variables } = htmlRenderTheme(getDefaultTheme(false), { rem: 19.2, text: 16.8, sans: 'sans-serif', mono: 'monospace' });
         expect(variables['--oc-text']).toBe('16.8px');
         expect(buildHtmlRenderDocument('<p>a</p>', { appearance: 'light', variables })).toContain('font-size:var(--oc-text,14px)');
+    });
+});
+
+describe('withPageNote', () => {
+    test('a note under the page goes into the summary and into the data the page sent', () => {
+        expect(withPageNote({ summary: 'Layout B', data: { layout: 'b' } }, '  bigger type ', 'Note'))
+            .toEqual({ summary: 'Layout B\nNote: bigger type', data: { layout: 'b', note: 'bigger type' } });
+        expect(withPageNote({ summary: 'Yes', data: null }, 'tomorrow', 'Note')).toEqual({ summary: 'Yes\nNote: tomorrow', data: { note: 'tomorrow' } });
+    });
+
+    test('data the note cannot join without changing its meaning stays as the page sent it', () => {
+        expect(withPageNote({ summary: 'A', data: ['a'] }, 'x', 'Note').data).toEqual(['a']);
+        expect(withPageNote({ summary: 'A', data: { note: 'mine' } }, 'x', 'Note').data).toEqual({ note: 'mine' });
+        expect(withPageNote({ summary: 'A', data: 'a' }, 'x', 'Note')).toEqual({ summary: 'A\nNote: x', data: 'a' });
+    });
+
+    test('a long summary gives way to the note, and data near the server limit stays as sent', () => {
+        const long = withPageNote({ summary: 'x'.repeat(500), data: ['a'] }, 'keep me', 'Note');
+        expect(long.summary).toHaveLength(500);
+        expect(long.summary.endsWith('\nNote: keep me')).toBe(true);
+        const heavy = { blob: 'y'.repeat(15_980) };
+        expect(withPageNote({ summary: 'A', data: heavy }, 'keep me', 'Note').data).toBe(heavy);
+    });
+
+    test('an empty note changes nothing', () => {
+        const submission = { summary: 'A', data: { pick: 'a' } };
+        expect(withPageNote(submission, '   ', 'Note')).toBe(submission);
+    });
+});
+
+describe('readHtmlRenderFrameMessage open-image', () => {
+    test('accepts base64 raster data:image galleries within bounds', () => {
+        const message = readHtmlRenderFrameMessage({
+            data: {
+                type: 'openchamber:html-render:open-image',
+                images: [
+                    { src: 'data:image/jpeg;base64,/9j/AA==', title: 'One' },
+                    { src: 'data:image/png;base64,AA==', title: 'Two' },
+                    { src: 'data:image/webp;base64,UklGRg==', title: 'Three' },
+                ],
+                index: 1,
+            },
+        });
+        expect(message).toEqual({
+            kind: 'open-image',
+            images: [
+                { src: 'data:image/jpeg;base64,/9j/AA==', title: 'One' },
+                { src: 'data:image/png;base64,AA==', title: 'Two' },
+                { src: 'data:image/webp;base64,UklGRg==', title: 'Three' },
+            ],
+            index: 1,
+        });
+    });
+
+    test('rejects http(s), unsafe schemes, svg/non-base64 data urls, empty galleries, and out-of-range indices', () => {
+        for (const src of [
+            'https://example.test/one.png',
+            'http://localhost:3902/api/fs/raw?path=/etc/passwd',
+            'javascript:alert(1)',
+            'data:text/html,<script>1</script>',
+            'data:image/svg+xml;base64,PHN2Zy8+',
+            'data:image/png,<html><script>alert(1)</script>',
+            'file:///etc/passwd',
+        ]) {
+            expect(readHtmlRenderFrameMessage({
+                data: { type: 'openchamber:html-render:open-image', images: [{ src }], index: 0 },
+            })).toBeNull();
+        }
+        expect(readHtmlRenderFrameMessage({
+            data: { type: 'openchamber:html-render:open-image', images: [], index: 0 },
+        })).toBeNull();
+        expect(readHtmlRenderFrameMessage({
+            data: { type: 'openchamber:html-render:open-image', images: [{ src: 'data:image/png;base64,AA==' }], index: 2 },
+        })).toBeNull();
+    });
+
+    test('rejects galleries exceeding the aggregate size budget before scanning shared references', () => {
+        const shared = { src: `data:image/png;base64,${'A'.repeat(2_000_000)}` };
+        const oversized = Array.from({ length: 30 }, () => shared);
+        const start = performance.now();
+        expect(readHtmlRenderFrameMessage({
+            data: { type: 'openchamber:html-render:open-image', images: oversized, index: 0 },
+        })).toBeNull();
+        expect(performance.now() - start).toBeLessThan(250);
+    });
+
+    test('gates cursor: zoom-in CSS behind html[data-oc-image-preview] so static shared pages stay neutral', () => {
+        const css = htmlRenderSchemeCss(theme, theme);
+        expect(css).toContain('html[data-oc-image-preview]');
+        expect(css).not.toContain('box-sizing:border-box}:where(img[');
     });
 });

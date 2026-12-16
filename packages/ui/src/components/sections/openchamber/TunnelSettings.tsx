@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Icon } from "@/components/icon/Icon";
 import { requestFileAccess, type DesktopSettings } from '@/lib/desktop';
 import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
-import { useI18n } from '@/lib/i18n';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { openExternalUrl } from '@/lib/url';
 import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
@@ -18,6 +18,8 @@ import { useUIStore, type TimeFormatPreference } from '@/stores/useUIStore';
 import { useDurationTickerNow, useWaitingBlink } from '@/hooks/useDurationTicker';
 import { SettingsChipGroup, SettingsFieldRow, SettingsSection, SettingsStackedField, SettingsGroupTitle, SETTINGS_FIELD_LABEL_CLASS, SETTINGS_CALLOUT_TITLE_CLASS, SETTINGS_DESCRIPTION_CLASS, SETTINGS_HELPER_CLASS, SETTINGS_SELECT_ROW_TRIGGER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
+import { SETTINGS_LINK_CLASS } from '@/components/sections/classification/JevAccessNote';
+import { requireOkTunnelStatus, useSavedTunnelLoad } from './useSavedTunnelLoad';
 
 type TunnelState =
   | 'checking'
@@ -58,7 +60,7 @@ const SESSION_TTL_OPTIONS: TtlOption[] = [
 const MANAGED_REMOTE_TUNNEL_DOC_URL = 'https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/';
 const MANAGED_LOCAL_TUNNEL_DOC_URL = 'https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/configuration-file/';
 
-const TUNNEL_MODE_OPTIONS: Array<{ value: TunnelMode; labelKey: string; tooltipKey: string }> = [
+const TUNNEL_MODE_OPTIONS: Array<{ value: TunnelMode; labelKey: I18nKey; tooltipKey: I18nKey }> = [
   {
     value: 'quick',
     labelKey: 'settings.openchamber.tunnel.option.mode.quick.label',
@@ -86,8 +88,6 @@ const TUNNEL_MODE_OPTIONS: Array<{ value: TunnelMode; labelKey: string; tooltipK
   },
 ];
 
-// Shown when the server's provider list is unavailable: Cloudflare's modes,
-// the default provider.
 const FALLBACK_TUNNEL_MODES: TunnelMode[] = ['quick', 'managed-remote', 'managed-local'];
 
 const BADGE_TONE_CLASSES = {
@@ -111,7 +111,7 @@ const SESSION_BADGES = {
   'managed-local': { labelKey: 'settings.openchamber.tunnel.badge.local', tone: 'success' },
   serve: { labelKey: 'settings.openchamber.tunnel.badge.serve', tone: 'success' },
   funnel: { labelKey: 'settings.openchamber.tunnel.badge.funnel', tone: 'warning' },
-} as const satisfies Record<TunnelMode, { labelKey: string; tone: keyof typeof BADGE_TONE_CLASSES }>;
+} as const satisfies Record<TunnelMode, { labelKey: I18nKey; tone: keyof typeof BADGE_TONE_CLASSES }>;
 
 const isTunnelMode = (value: string): value is TunnelMode => TUNNEL_MODE_OPTIONS.some((option) => option.value === value);
 
@@ -142,7 +142,6 @@ interface TunnelSessionRecord {
 
 interface TunnelStatusResponse {
   active: boolean;
-  /** The server refuses every tunnel; sent only while none is active. */
   enterpriseMode?: boolean;
   url: string | null;
   mode?: ApiTunnelMode;
@@ -180,7 +179,6 @@ interface TunnelStartResponse {
   replacedTunnel?: boolean;
   revokedBootstrapCount?: number;
   invalidatedSessionCount?: number;
-  /** Tailscale's page for turning on HTTPS or Funnel for the tailnet. */
   approvalUrl?: string;
 }
 
@@ -403,7 +401,6 @@ const createPresetId = (): string => {
 export const TunnelSettings: React.FC = () => {
   const { t } = useI18n();
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
-  const tUnsafe = React.useCallback((key: string) => t(key as Parameters<typeof t>[0]), [t]);
   const [state, setState] = React.useState<TunnelState>('checking');
   const checkingBlink = useWaitingBlink(state === 'checking');
   const [enterpriseLocked, setEnterpriseLocked] = React.useState(false);
@@ -434,8 +431,6 @@ export const TunnelSettings: React.FC = () => {
   const [bootstrapTtlMs, setBootstrapTtlMs] = React.useState<number | null>(30 * 60 * 1000);
   const [sessionTtlMs, setSessionTtlMs] = React.useState<number>(8 * 60 * 60 * 1000);
   const [sessionRecords, setSessionRecords] = React.useState<TunnelSessionRecord[]>([]);
-  // Counts expiries down once a second, on the shared 1 s tick, while there
-  // is one to count.
   const nowTs = useDurationTickerNow(Boolean(tunnelInfo?.bootstrapExpiresAt) || sessionRecords.length > 0);
   const [localPort, setLocalPort] = React.useState<number | null>(null);
   const managedLocalConfigExtensionError = t(MANAGED_LOCAL_CONFIG_EXTENSION_ERROR_KEY);
@@ -522,8 +517,6 @@ export const TunnelSettings: React.FC = () => {
   const selectedHttpsPort = httpsPortOptions
     ? (httpsPort !== null && httpsPortOptions.includes(httpsPort) ? httpsPort : httpsPortOptions[0])
     : null;
-  // The running tunnel's address carries its port, so a port picked since it
-  // started counts as a different tunnel, the same as a different mode.
   const runningTunnelMatchesSelection = Boolean(tunnelInfo)
     && activeTunnelMode === tunnelMode
     && (selectedHttpsPort === null || httpsPortOfUrl(tunnelInfo?.url) === selectedHttpsPort);
@@ -574,6 +567,8 @@ export const TunnelSettings: React.FC = () => {
     }
   }, [applyDependencyCheck]);
 
+  const savedTunnelModeRef = React.useRef<TunnelMode | null>(null);
+
   const checkAvailabilityAndStatus = React.useCallback(async (signal: AbortSignal) => {
     try {
       const [checkRes, statusRes, loadedSettings, providersRes] = await Promise.all([
@@ -584,7 +579,7 @@ export const TunnelSettings: React.FC = () => {
       ]);
 
       const checkData = (await checkRes.json()) as TunnelCheckResponse;
-      const statusData = (await statusRes.json()) as TunnelStatusResponse;
+      const statusData = (await requireOkTunnelStatus(statusRes).json()) as TunnelStatusResponse;
       const settingsData: DesktopSettings = loadedSettings ?? {};
       const providersData = providersRes.ok ? await providersRes.json() : {};
 
@@ -594,7 +589,7 @@ export const TunnelSettings: React.FC = () => {
         ? statusData.ttlConfig.sessionTtlMs
         : settingsData.tunnelSessionTtlMs ?? 8 * 60 * 60 * 1000;
 
-      const loadedMode: TunnelMode = toUiTunnelMode(statusData.mode ?? settingsData.tunnelMode);
+      const loadedMode: TunnelMode = savedTunnelModeRef.current ?? toUiTunnelMode(statusData.mode ?? settingsData.tunnelMode);
       const loadedProvider = settingsData.tunnelProvider ?? 'cloudflare';
       const loadedManagedLocalConfigPath = settingsData.managedLocalTunnelConfigPath ?? null;
       const dependencyAvailable = applyDependencyCheck(checkData, loadedProvider);
@@ -641,23 +636,21 @@ export const TunnelSettings: React.FC = () => {
           bootstrapExpiresAt: typeof statusData.bootstrapExpiresAt === 'number' ? statusData.bootstrapExpiresAt : null,
         });
         setState('active');
-        return;
+        return true;
       }
 
       setState(dependencyAvailable ? 'idle' : 'not-available');
+      return true;
     } catch {
       if (!signal.aborted) {
         setState('error');
         setErrorMessage(t('settings.openchamber.tunnel.toast.checkAvailabilityFailed'));
       }
+      return false;
     }
   }, [applyDependencyCheck, t]);
 
-  React.useEffect(() => {
-    const controller = new AbortController();
-    void checkAvailabilityAndStatus(controller.signal);
-    return () => controller.abort();
-  }, [checkAvailabilityAndStatus]);
+  const { hasLoaded, isReloading, reloadIfUnread } = useSavedTunnelLoad(checkAvailabilityAndStatus);
 
   React.useEffect(() => {
     if (!tunnelInfo?.connectUrl) {
@@ -711,7 +704,6 @@ export const TunnelSettings: React.FC = () => {
     };
 
     const timer = window.setInterval(() => {
-      // Skip polling when tab is hidden
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
         return;
       }
@@ -736,8 +728,9 @@ export const TunnelSettings: React.FC = () => {
   }) => {
     setIsSavingMode(true);
     try {
-      await updateDesktopSettings(payload);
+      if (!(await updateDesktopSettings(payload)).ok) throw new Error('Tunnel settings write failed');
       if (Object.prototype.hasOwnProperty.call(payload, 'tunnelMode') && payload.tunnelMode) {
+        savedTunnelModeRef.current = payload.tunnelMode;
         setTunnelMode(payload.tunnelMode);
       }
       if (payload.tunnelHttpsPort !== undefined) {
@@ -1062,11 +1055,9 @@ export const TunnelSettings: React.FC = () => {
       setState('idle');
     }
 
-    await saveTunnelSettings({
-      tunnelMode: value,
-      managedRemoteTunnelPresets,
-    });
-  }, [managedRemoteTunnelPresets, saveTunnelSettings, state]);
+    await saveTunnelSettings({ tunnelMode: value });
+    reloadIfUnread();
+  }, [reloadIfUnread, saveTunnelSettings, state]);
 
   const persistSelectedPreset = React.useCallback(async (preset: ManagedRemoteTunnelPreset, presets: ManagedRemoteTunnelPreset[]) => {
     try {
@@ -1197,19 +1188,17 @@ export const TunnelSettings: React.FC = () => {
 
   if (enterpriseLocked) {
     return (
-      <SettingsSection title={t('settings.openchamber.tunnel.title')} divider={false}>
+      <SettingsSection title={t('settings.openchamber.tunnel.title')}>
         <p className={SETTINGS_DESCRIPTION_CLASS}>{t('settings.openchamber.tunnel.enterpriseMode')}</p>
       </SettingsSection>
     );
   }
 
   const controlsBusy = isSavingMode || state === 'starting' || state === 'stopping';
-  const modeLabel = tUnsafe(TUNNEL_MODE_OPTIONS.find((option) => option.value === tunnelMode)?.labelKey ?? 'settings.openchamber.tunnel.option.mode.quick.label');
+  const modeLabel = t(TUNNEL_MODE_OPTIONS.find((option) => option.value === tunnelMode)?.labelKey ?? 'settings.openchamber.tunnel.option.mode.quick.label');
 
   return (
     <>
-      {/* What the tunnel is: who carries it and which kind. The kind's caveat
-          and its setup sit right under the choice they depend on. */}
       <SettingsSection
         title={t('settings.layout.tunnel.section.setup')}
         info={(
@@ -1219,7 +1208,6 @@ export const TunnelSettings: React.FC = () => {
             <p>{t('settings.openchamber.tunnel.note.connectLinksOneTime')}</p>
           </div>
         )}
-        divider={false}
         contentClassName="space-y-4"
       >
         {state === 'not-available' && (
@@ -1277,8 +1265,8 @@ export const TunnelSettings: React.FC = () => {
               }}
               options={tunnelModeOptions.map((option) => ({
                 value: option.value,
-                label: tUnsafe(option.labelKey),
-                tooltip: tUnsafe(option.tooltipKey),
+                label: t(option.labelKey),
+                tooltip: t(option.tooltipKey),
                 disabled: controlsBusy,
               }))}
             />
@@ -1340,7 +1328,7 @@ export const TunnelSettings: React.FC = () => {
             {' '}
             <button
               type="button"
-              className="inline-flex items-center gap-1 text-[var(--primary-text)] underline-offset-4 hover:underline"
+              className={cn('inline-flex items-center gap-1', SETTINGS_LINK_CLASS)}
               onClick={() => {
                 void openExternal(MANAGED_REMOTE_TUNNEL_DOC_URL);
               }}
@@ -1357,7 +1345,7 @@ export const TunnelSettings: React.FC = () => {
             {' '}
             <button
               type="button"
-              className="inline-flex items-center gap-1 text-[var(--primary-text)] underline-offset-4 hover:underline"
+              className={cn('inline-flex items-center gap-1', SETTINGS_LINK_CLASS)}
               onClick={() => {
                 void openExternal(MANAGED_LOCAL_TUNNEL_DOC_URL);
               }}
@@ -1368,7 +1356,7 @@ export const TunnelSettings: React.FC = () => {
           </p>
         )}
 
-        {tunnelMode === 'managed-remote' && (
+        {tunnelMode === 'managed-remote' && hasLoaded && (
           <div data-settings-item="tunnel.managed-remote" className="oc-tile space-y-2 rounded-lg p-3">
             {typeof suggestedConnectorPort === 'number' && (
               <div className="rounded-md bg-[var(--status-info-background)]/60 px-2 py-1.5">
@@ -1635,7 +1623,6 @@ export const TunnelSettings: React.FC = () => {
 
       </SettingsSection>
 
-      {/* Starting the tunnel, and once it runs: where to reach it. */}
       <SettingsSection
         title={t('settings.layout.tunnel.section.connection')}
         settingsItem="tunnel.start"
@@ -1684,7 +1671,7 @@ export const TunnelSettings: React.FC = () => {
               onClick={handleStart}
               disabled={
                 state === 'starting'
-                || isSavingMode
+                || isSavingMode || isReloading
                 || (tunnelMode === 'managed-remote' && !selectedPreset)
                 || (tunnelMode === 'managed-local' && isManagedLocalConfigPathInvalid)
               }
@@ -1788,7 +1775,6 @@ export const TunnelSettings: React.FC = () => {
         )}
       </SettingsSection>
 
-      {/* How long a connect link and a device's access last. */}
       <SettingsSection title={t('settings.layout.tunnel.section.lifetime')} settingsItem="tunnel.ttl">
         <SettingsFieldRow label={t('settings.openchamber.tunnel.field.connectLinkTtl')}>
           <Select

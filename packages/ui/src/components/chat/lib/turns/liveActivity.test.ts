@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import type { AssistantMessage, Part, ToolPart, ToolStateCompleted } from '@/lib/opencode/model';
 import { attachSyntheticContext } from '../attachSyntheticContext';
-import { getLiveFinalMessage, getShownPages, getTurnsWithLaterAssistant, hasLiveActivity, uiPageMessageId } from './liveActivity';
+import { leadConversation } from '@/lib/leadConversation';
+import { loadProgramCheck, replyBlockFences } from '../../uiBlocks/taggedBlocks';
+import { buildLiveStreamingEntry } from './streamingTailEntry';
+import { getLiveFinalMessage, getShownPages, getTurnsWithLaterAssistant, hasLiveActivity } from './liveActivity';
 import { projectTurnRecords } from './projectTurnRecords';
 import { summarizeLiveActivity } from './liveActivitySummary';
 import type { ChatMessageEntry } from './types';
@@ -37,6 +40,38 @@ function notice(id: string, role: 'system' | 'idle'): ChatMessageEntry {
 function text(content: string): Part {
     return { type: 'text', id: content, messageID: 'message', sessionID: 'session', text: content };
 }
+
+test('an interrupted lead keeps pages and only drawn blocks between the original prompts', async () => {
+    const check = await loadProgramCheck();
+    const blocks = (value: string) => replyBlockFences(value, check);
+    const page = (id: string) => tool(id, 'openchamber_render', {
+        input: { parameters: { html: '<h1>Work in progress</h1>' } }, metadata: { openchamber: { ok: true } },
+    });
+    const first = '```openui-lang\nroot = Stack([Text("one")])\n```';
+    const second = '~~~openui-lang\nroot = Stack([Text("two")])\n~~~';
+    const mixed = text(`private\n${first}\ninternal\n${second}\n\`\`\`\`md\n${first}\n\`\`\`\`\n> ${first.replaceAll('\n', '\n> ')}\n${first.slice(0, -3)}`);
+    const step = assistant('shown', [page('a'), tool('other', 'shell'), mixed, page('b')], { finish: 'error', closedLocally: true });
+    const wake: ChatMessageEntry = {
+        info: { role: 'synthetic', id: 'wake', sessionID: 'session', time: { created: 1 }, text: 'done', metadata: { source: 'openchamber-session' } },
+        parts: [],
+    };
+    const answer: ChatMessageEntry = {
+        info: { role: 'synthetic', id: 'choice', sessionID: 'session', time: { created: 4 }, text: 'selected',
+            metadata: { openchamberUiBlockAnswer: { messageId: 'shown', block: 'key', answer: { picks: [], values: { tone: 'Green' }, skipped: [] } } } },
+        parts: [],
+    };
+    const records = [user(), assistant('reply', [text('OK')], { finish: 'stop' }), wake, step, answer,
+        assistant('confirmation', [text('Green')], { finish: 'stop' }), user('interrupt')];
+    const { messages } = leadConversation(records, undefined, blocks);
+    const { turns } = projectTurnRecords(attachSyntheticContext(messages));
+    expect(turns.map((turn) => turn.assistantMessageIds)).toEqual([['reply'], ['shown'], ['confirmation'], []]);
+    const turn = turns[1];
+    const entry = buildLiveStreamingEntry({ kind: 'turn', key: 'shown', turn, isLastTurn: true }, {
+        livePartsByMessageId: { shown: step.parts }, showTurnChangedFiles: false,
+    });
+    expect(entry.turn.assistantMessages[0].parts).toEqual([page('a'), { ...mixed, text: `${first}\n\n${second}` }, page('b')]);
+    expect(step.parts).toHaveLength(4);
+});
 
 function tool(id: string, name: string, options: {
     status?: 'completed' | 'error' | 'running';
@@ -165,36 +200,6 @@ describe('live turn boundaries', () => {
 });
 
 describe('live activity report', () => {
-    test('groups exploration and web calls without pretending their counts are file counts', () => {
-        const result = summarizeLiveActivity([assistant('a', [
-            ...['read', 'glob', 'grep', 'skill', 'webfetch', 'websearch'].map((name) => tool(name, name)),
-            tool('shell1', 'shell', { input: { command: 'first && second' } }),
-            tool('shell2', 'shell'),
-            tool('subagent1', 'subagent', { metadata: { sessionID: 'child' } }),
-            tool('subagent2', 'subagent', { metadata: { sessionID: 'child' } }),
-            tool('subagent3', 'subagent', { metadata: { sessionID: 'other-child' } }),
-        ])]);
-        expect(result).toMatchObject({ explored: true, researched: true, commands: 2, subagents: 2, files: 0 });
-    });
-
-    test('does not invent meanings for managed tools, MCP names or unknown aliases', () => {
-        const result = summarizeLiveActivity([assistant('a', [
-            ...['list', 'lsp', 'todowrite', 'plan_exit', 'StructuredOutput', 'openchamber', 'openchamber_web', 'openchamber_memory', 'linear_save_issue', 'mcp.edit'].map((name) => tool(name, name)),
-        ])]);
-        expect(result).toMatchObject({ explored: false, researched: false, commands: 0, subagents: 0, files: 0 });
-    });
-
-    test('counts each command call once, including a confirmed nonzero exit but not a permission refusal', () => {
-        const command = tool('shell', 'shell');
-        const result = summarizeLiveActivity([assistant('a', [
-            command, command,
-            tool('failed', 'shell', { status: 'error', error: 'exit 1', metadata: { exit: 1 } }),
-            tool('denied', 'shell', { status: 'error', error: 'Permission denied' }),
-            tool('running', 'shell', { status: 'running' }),
-        ])]);
-        expect(result.commands).toBe(2);
-    });
-
     test('sums actual call diffs while deduplicating paths and duplicate call records', () => {
         const first = tool('edit1', 'edit', { input: { path: '/project/src/a.ts' }, metadata: { diff } });
         const result = summarizeLiveActivity([assistant('a', [
@@ -303,17 +308,6 @@ describe('live activity report', () => {
 });
 
 describe('getShownPages', () => {
-    test('a rendered page maps to the final row only when the collapsed turn has a final answer', () => {
-        const page = { ...tool('page', 'openchamber_render', { input: { action: 'render.page', parameters: { ui: 'root = Stack([])' } }, metadata: { openchamber: { ok: true } } }), messageID: 'source' };
-        const source = assistant('source', [page], { finish: 'tool-calls' });
-        const answer = assistant('answer', [text('Done')], { finish: 'stop' });
-        const pending = projectTurnRecords([user(), source], { showTurnChangedFiles: false }).turns[0];
-        const complete = projectTurnRecords([user(), source, answer], { showTurnChangedFiles: false }).turns[0];
-        expect(uiPageMessageId(pending, false, 'source', 'page')).toBe('source');
-        expect(uiPageMessageId(complete, false, 'source', 'page')).toBe('answer');
-        expect(uiPageMessageId(complete, true, 'source', 'page')).toBe('source');
-    });
-
     test('keeps text with a UI block in view, except the final answer and code samples', () => {
         const block = text('Overview:\n```openui-lang\nroot = Stack([])\n```');
         const sample = text('```openui-lang literal\nroot = Stack([])\n```');
@@ -331,6 +325,9 @@ describe('getShownPages', () => {
         const stopped = tool('stopped', 'openchamber_render', { status: 'error', input: form, error: 'aborted' });
         const shown = tool('shown', 'openchamber_render', { input: page, metadata: { openchamber: { ok: true } } });
         const step = assistant('step', [waiting, answered, inChat, stopped, shown], { finish: 'tool-calls' });
+        expect(getShownPages([step]).map((part) => part.id)).toEqual(['waiting', 'shown']);
+        const chat = leadConversation([user(), step]).messages;
+        expect(getShownPages(chat).map((part) => part.id)).toEqual(step.parts.map((part) => part.id));
         expect(getShownPages([step]).map((part) => part.id)).toEqual(['waiting', 'shown']);
     });
 

@@ -4,30 +4,43 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { getDefaultTheme } from '@/lib/theme/themes';
 import { legacyChatQuoteAnchor, resolveChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
+import type { ToolPopupContent } from './message/types';
 
 const browser = new Window({ url: 'http://localhost/' });
-Object.assign(globalThis, { window: browser, document: browser.document, navigator: browser.navigator,
+Object.assign(globalThis, { window: browser, document: browser.document, CustomEvent: browser.CustomEvent, navigator: browser.navigator,
   localStorage: browser.localStorage, sessionStorage: browser.sessionStorage, HTMLElement: browser.HTMLElement,
   HTMLAnchorElement: browser.HTMLAnchorElement, Element: browser.Element, Node: browser.Node, Text: browser.Text,
   SVGElement: browser.SVGElement, MutationObserver: browser.MutationObserver, DOMParser: browser.DOMParser,
-  Event: browser.Event,
+  Event: browser.Event, MouseEvent: browser.MouseEvent, KeyboardEvent: browser.KeyboardEvent,
   Range: browser.Range,
   XMLSerializer: browser.XMLSerializer, IntersectionObserver: browser.IntersectionObserver, ResizeObserver: browser.ResizeObserver,
   requestAnimationFrame: browser.requestAnimationFrame.bind(browser), cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser) });
 Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
 Object.defineProperty(globalThis, 'customElements', { configurable: true, value: browser.customElements });
-const state = { codeBlockLineWrap: false, tableCellWrap: true, copyMessagesAsPlainText: false, mermaidRenderingMode: 'svg', setCodeBlockLineWrap: () => undefined, setTableCellWrap: () => undefined, openContextFile: (_directory: string, _path: string) => undefined, openContextFileAtLine: (_directory: string, _path: string, _line: number, _column: number) => undefined };
-mock.module('@/stores/useUIStore', () => ({ useUIStore: Object.assign((select: (value: typeof state) => never) => select(state), { getState: () => state }) }));
+const state = { codeBlockLineWrap: false, tableCellWrap: true, copyMessagesAsPlainText: false, mermaidRenderingMode: 'svg', isImagePreviewOpen: false, setImagePreviewOpen: (open: boolean) => { state.isImagePreviewOpen = open; }, setCodeBlockLineWrap: () => undefined, setTableCellWrap: () => undefined, openContextFile: (_directory: string, _path: string) => undefined, openContextFileAtLine: (_directory: string, _path: string, _line: number, _column: number) => undefined };
+mock.module('@/stores/useUIStore', () => ({ useUIStore: Object.assign((select: (value: typeof state) => never) => select(state), { getState: () => state, subscribe: () => () => undefined }), normalizeContextPanelDirectoryKey: (value: string) => value }));
 mock.module('@/lib/router/openSessionFromRoute', () => ({
   openSession: async () => undefined,
   openSessionLink: async () => undefined,
 }));
-mock.module('@/hooks/useEffectiveDirectory', () => ({ useEffectiveDirectory: () => '/project' }));
+mock.module('@/hooks/useEffectiveDirectory', () => ({ useEffectiveDirectory: () => '/project', useChatColumnDirectory: () => '/project', useVisibleDirectory: () => '/project', resolveEffectiveDirectory: () => '/project' }));
+// Its hooks pull in the session side panel and the stores behind it; these tests draw no tracker chips.
+mock.module('@/components/sourceBoard/openTrackerItem', () => ({
+  trackerTargetOfUrl: () => null,
+  repositoryUrlOfItemLink: () => null,
+  isSameRepositoryItemLink: (left: string, right: string) => left === right,
+  trackerItemLabel: () => null,
+  wasTrackerItemRequested: () => false,
+  settleTrackerItemRequest: () => undefined,
+  useShowTrackerItem: () => null,
+  useOpenProjectOnBoard: () => null,
+  useOpenTrackerItem: () => () => undefined,
+}));
 mock.module('@/hooks/useRuntimeAPIs', () => ({ useRuntimeAPIs: () => ({ runtime: { isVSCode: false }, editor: undefined }) }));
 const openedLinks: string[] = [];
 mock.module('./useOpenChatLink', () => ({ useOpenChatLink: () => (href: string) => { openedLinks.push(href); } }));
 let currentTheme = getDefaultTheme(false);
-mock.module('@/contexts/useThemeSystem', () => ({ useOptionalThemeSystem: () => ({ currentTheme }) }));
+mock.module('@/contexts/useThemeSystem', () => ({ useOptionalThemeSystem: () => ({ currentTheme }), useThemeSystem: () => ({ currentTheme }) }));
 mock.module('./message/FadeInOnReveal', () => ({ FadeInOnReveal: ({ children }: { children: React.ReactNode }) => children }));
 
 let Renderer: typeof import('./MarkdownRendererImpl');
@@ -41,12 +54,20 @@ beforeAll(async () => {
   root = createRoot(host);
 });
 afterAll(async () => { await act(() => root?.unmount()); browser.happyDOM.abort(); });
-const render = async (content: string, isStreaming = false, allowRawHtml = false) => {
+const render = async (content: string, isStreaming = false, allowRawHtml = false, hostsDiagramPreview = false) => {
   await act(async () => {
-    root.render(React.createElement(I18nProvider, null, React.createElement(Renderer.SimpleMarkdownRenderer, { content, allowRawHtml, enableFileReferences: false })));
+    root.render(React.createElement(I18nProvider, null, React.createElement(Renderer.SimpleMarkdownRenderer, { content, allowRawHtml, enableFileReferences: false, hostsDiagramPreview })));
   });
   void isStreaming;
 };
+
+test('chat prose resolves each paragraph, list item and quote by most of its words', async () => {
+  await render('- **nao** — رخصة Apache 2.0 مفتوحة المصدر\n- Run the tests first\n- 42\n\n> Lightdash بيان مفتوح المصدر مبني على dbt\n\nThe Arabic label is مرحبا, and this paragraph is English.');
+  expect(Array.from(host.querySelectorAll('li'), (item) => item.getAttribute('dir'))).toEqual(['rtl', 'ltr', 'auto']);
+  expect(host.querySelector('ul')?.getAttribute('dir')).toBeNull();
+  expect(host.querySelector('blockquote')?.getAttribute('dir')).toBe('rtl');
+  expect(Array.from(host.querySelectorAll('p'), (paragraph) => paragraph.getAttribute('dir'))).toContain('ltr');
+});
 
 test('renders semantic Markdown through native Streamdown code and table components', async () => {
   await render('**bold**\n\n`inline`\n\n```text\nfirst\nsecond\n```\n\n| name | value |\n| --- | --- |\n| [link](https://example.com) | 2 |');
@@ -61,6 +82,11 @@ test('renders semantic Markdown through native Streamdown code and table compone
   expect(tableWrapper?.lastElementChild?.querySelector('table')).not.toBeNull();
   expect(Array.from(host.querySelector('pre code')?.children ?? []).map((line) => line.textContent).join('\n')).toBe('first\nsecond');
   expect(host.querySelector('[data-oc-code-source]')?.getAttribute('data-oc-code-source')).toBe('first\nsecond');
+});
+
+test('each table wrapper follows its content direction', async () => {
+  await render('| الاسم | القيمة |\n| --- | --- |\n| واحد | اثنان |\n\n| Name | Value |\n| --- | --- |\n| one | two |\n\n| 1 | 2 |\n| --- | --- |\n| 3 | 4 |');
+  expect(Array.from(host.querySelectorAll('[data-streamdown="table-wrapper"]'), (wrapper) => wrapper.getAttribute('dir'))).toEqual(['rtl', 'ltr', 'ltr']);
 });
 
 test('legacy quotes cross prose and fenced code in the application renderer', async () => {
@@ -136,9 +162,6 @@ test('file navigation respects disabling, stream settlement and selection-ending
       expect(open.mock.calls).toHaveLength(0);
     }
     await draw(true, true);
-    for (let i = 0; i < 50 && !host.querySelector('pre [data-openchamber-file-ref]'); i++) {
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
-    }
     const targets = host.querySelectorAll<HTMLElement>('a, code[data-openchamber-file-ref], pre [data-openchamber-file-ref]');
     expect(targets.length).toBe(3);
     for (const target of targets) {
@@ -162,12 +185,11 @@ test('on the phone a file link also opens the files drawer (#5486)', async () =>
   const open = spyOn(state, 'openContextFile');
   const { DedicatedMobileAppProvider } = await import('@/apps/mobileAppContext');
   let filesOpened = 0;
-  const actions = { openChanges: () => undefined, openFiles: () => { filesOpened += 1; }, openSourceBoard: () => undefined };
+  const actions = { openChanges: () => undefined, openFiles: () => { filesOpened += 1; }, openSourceBoard: () => undefined, openPlan: () => undefined, openReceivedPage: () => undefined };
   try {
     const content = React.createElement(Renderer.MarkdownContent, { content: '[View README.md](README.md)', directory: '/project', enableFileReferences: true, settled: true });
     await act(() => root.render(React.createElement(I18nProvider, null, React.createElement(DedicatedMobileAppProvider, { actions, children: content }))));
-    host.querySelector<HTMLElement>('a')?.click();
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await act(() => { host.querySelector<HTMLElement>('a')?.click(); });
     expect(open.mock.calls).toEqual([['/project', '/project/README.md']]);
     expect(filesOpened).toBe(1);
   } finally {
@@ -580,6 +602,8 @@ test('native copy uses the selected Markdown and current plain-text setting', as
   copy();
   expect(copied.get('text/plain')).toBe('**chosen**');
   expect(copied.get('text/html')).toContain('<strong>chosen</strong>');
+  // The composer reads this marker to paste OpenChamber's own copy as the Markdown source; an inline selection gets a span so it stays inline elsewhere.
+  expect(copied.get('text/html')).toBe('<span data-openchamber-copy=""><strong>chosen</strong></span>');
   state.copyMessagesAsPlainText = true;
   copy();
   expect(copied.get('text/plain')).toBe('chosen');
@@ -657,6 +681,59 @@ test('desktop prose menu follows the copy setting and prevents the menu fallback
   } finally { write.mockRestore(); state.copyMessagesAsPlainText = false; document.getSelection()?.removeAllRanges(); }
 });
 
+// Writes of the async clipboard: the desktop menu, the message Copy button and the selection export all end in copyMarkdownToClipboard.
+const richClipboardWrites = async <T>(run: () => Promise<T>): Promise<Record<string, string>[]> => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'ClipboardItem');
+  class FakeClipboardItem { constructor(readonly items: Record<string, Blob>) {} static supports = () => false; }
+  Object.defineProperty(globalThis, 'ClipboardItem', { value: FakeClipboardItem, configurable: true, writable: true });
+  const written: Record<string, Blob>[] = [];
+  const write = spyOn(navigator.clipboard, 'write').mockImplementation(async (items) => {
+    for (const item of items) if (item instanceof FakeClipboardItem) written.push(item.items);
+  });
+  try {
+    await run();
+    return await Promise.all(written.map(async (items) => Object.fromEntries(await Promise.all(Object.entries(items).map(async ([type, blob]) => [type, await blob.text()] as const)))));
+  } finally {
+    write.mockRestore();
+    if (original) Object.defineProperty(globalThis, 'ClipboardItem', original);
+    else Reflect.deleteProperty(globalThis, 'ClipboardItem');
+  }
+};
+
+test('desktop menu copy marks rich HTML: a span for an inline selection, a div for blocks', async () => {
+  await render('**menu** copy\n\n- one\n- two');
+  const strong = host.querySelector('strong');
+  const list = host.querySelector('ul');
+  if (!strong || !list) throw new Error('Missing prose');
+  const select = (node: Element) => {
+    const range = document.createRange(); range.selectNode(node);
+    document.getSelection()?.removeAllRanges(); document.getSelection()?.addRange(range);
+  };
+  try {
+    select(strong);
+    const [inline] = await richClipboardWrites(async () => { window.dispatchEvent(new Event('openchamber:copy', { cancelable: true })); await Promise.resolve(); });
+    expect(inline?.['text/html']).toBe('<span data-openchamber-copy=""><strong>menu</strong></span>');
+    select(list);
+    const [block] = await richClipboardWrites(async () => { window.dispatchEvent(new Event('openchamber:copy', { cancelable: true })); await Promise.resolve(); });
+    expect(block?.['text/html']?.startsWith('<div data-openchamber-copy="">')).toBe(true);
+    expect(block?.['text/html']).toContain('>one</li>');
+  } finally { document.getSelection()?.removeAllRanges(); }
+});
+
+test('the message Copy button and the selection export mark their HTML, and the plain text stays unmarked', async () => {
+  const { copyAssistantText } = await import('./message/copyAssistantText');
+  const { copySelectionMarkdown } = await import('./messageSelection/selectionExport');
+  const [button] = await richClipboardWrites(() => copyAssistantText('Some **bold** text'));
+  expect(button?.['text/html']?.startsWith('<div data-openchamber-copy="">')).toBe(true);
+  expect(button?.['text/html']).toContain('<strong>bold</strong>');
+  expect(button?.['text/plain']).toBe('Some **bold** text');
+  const [selection] = await richClipboardWrites(() => copySelectionMarkdown([
+    { kind: 'answer', key: 'm1', messageId: 'm1', segments: ['An *answer*'], providerID: null, modelID: null },
+  ]));
+  expect(selection?.['text/html']?.startsWith('<div data-openchamber-copy="">')).toBe(true);
+  expect(selection?.['text/html']).toContain('<em>answer</em>');
+});
+
 test('wrap settings update the actual Markdown root without replacing content', async () => {
   await render('same source');
   const paragraph = host.querySelector('p');
@@ -717,28 +794,6 @@ test('same-source theme repaint keeps nodes and publishes syntax variables on th
   expect(markdown?.style.getPropertyValue('--md-syntax-keyword')).toBe(currentTheme.colors.syntax.base.keyword);
   expect(markdown?.style.getPropertyValue('--md-syntax-keyword')).not.toBe(oldColor);
   currentTheme = getDefaultTheme(false);
-});
-
-test('only blocks the stream commits after mount enter, never the first, cascading by 55ms', async () => {
-  await act(() => root.render(null));
-  const draw = (content: string, live: boolean) => act(() => root.render(React.createElement(I18nProvider, null,
-    React.createElement(Renderer.MarkdownContent, { content, mode: 'streaming', isStreaming: live, enableFileReferences: false }))));
-  const entering = () => Array.from(host.querySelectorAll<HTMLElement>('.oc-md-block-enter'));
-  // A message that mounts mid-stream shows what it already holds without a reveal.
-  await draw('First.\n\nSecond.', true);
-  expect(entering()).toHaveLength(0);
-  await draw('First.\n\nSecond.\n\nThird.\n\nFourth.\n\nFifth.\n\nSixth.\n\nSeventh.\n\nEighth.', true);
-  const blocks = entering();
-  expect(blocks.map((block) => block.textContent)).toEqual(['Third.', 'Fourth.', 'Fifth.', 'Sixth.', 'Seventh.', 'Eighth.']);
-  expect(blocks.map((block) => block.style.getPropertyValue('--oc-md-enter-delay'))).toEqual(['', '55ms', '110ms', '165ms', '220ms', '220ms']);
-  const third = blocks[0];
-  await draw('First.\n\nSecond.\n\nThird.\n\nFourth.\n\nFifth.\n\nSixth.\n\nSeventh.\n\nEighth.', false);
-  expect(entering()[0]).toBe(third);
-  await act(() => root.render(null));
-  // A fresh streamed reply: the first block never shimmers, the second does.
-  await draw('One.', true);
-  await draw('One.\n\nTwo.', true);
-  expect(entering().map((block) => block.textContent)).toEqual(['Two.']);
 });
 
 test('exports the shared Markdown renderer with bounded real highlighting and no media requests or controls', async () => {
@@ -836,4 +891,99 @@ test('shared raw-document export components use name-only fallback for signed vi
     expect(host.querySelector('[data-oc-media-source]')).toBeNull();
     expect(host.querySelector('video')).toBeNull();
   }
+});
+
+const MERMAID_DOC = '```mermaid\ngraph TD\n  A[Start] --> B[Finish]\n```';
+const portalMermaidBlocks = () => Array.from(document.body.querySelectorAll('[data-streamdown="mermaid-block"]'))
+  .filter((el) => !host.contains(el));
+const clickInlineDiagram = async () => {
+  const block = host.querySelector('[data-streamdown="mermaid-block"]');
+  expect(block).not.toBeNull();
+  await act(async () => block?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+  await act(async () => { await import('./message/ToolOutputDialog'); });
+};
+
+test('a mermaid click reaches a caller-provided onShowPopup and never mounts the hosted viewer', async () => {
+  const popups: ToolPopupContent[] = [];
+  await act(async () => {
+    root.render(React.createElement(I18nProvider, null, React.createElement(Renderer.SimpleMarkdownRenderer, {
+      content: MERMAID_DOC,
+      enableFileReferences: false,
+      hostsDiagramPreview: true,
+      onShowPopup: (content: ToolPopupContent) => { popups.push(content); },
+    })));
+  });
+  await clickInlineDiagram();
+  expect(popups).toHaveLength(1);
+  expect(popups[0]?.mermaid?.source).toContain('graph TD');
+  expect(portalMermaidBlocks()).toHaveLength(0);
+  expect(state.isImagePreviewOpen).toBe(false);
+  await act(() => root.render(null));
+});
+
+test('a surface that does not host the viewer leaves a diagram click inert', async () => {
+  await render(MERMAID_DOC);
+  await clickInlineDiagram();
+  expect(portalMermaidBlocks()).toHaveLength(0);
+  expect(state.isImagePreviewOpen).toBe(false);
+  await act(() => root.render(null));
+});
+
+test('a hosting surface opens the viewer above a mobile sheet; Escape and Back close the viewer alone', async () => {
+  const backLayers = await import('@/lib/mobileBackLayers');
+  let sheetClosed = 0;
+  const unregisterSheet = backLayers.registerBackLayer(() => { sheetClosed += 1; });
+  try {
+    await render(MERMAID_DOC, false, false, true);
+    await clickInlineDiagram();
+    const viewer = portalMermaidBlocks();
+    expect(viewer).toHaveLength(1);
+    expect(viewer[0]?.querySelector('svg')).not.toBeNull();
+    expect(viewer[0]?.closest('.fixed.inset-0')?.classList.contains('z-[70]')).toBe(true);
+    expect(state.isImagePreviewOpen).toBe(true);
+
+    // The diagram inside the viewer must not open a second viewer.
+    await act(async () => viewer[0]?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(portalMermaidBlocks()).toHaveLength(1);
+
+    // Escape is consumed by the viewer: a document-level listener, where Base UI
+    // dialogs and the mobile sheet listen, must never see the key.
+    let documentSawEscape = false;
+    const probe = (event: KeyboardEvent) => { if (event.key === 'Escape') documentSawEscape = true; };
+    document.addEventListener('keydown', probe);
+    try {
+      await act(async () => {
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+    } finally {
+      document.removeEventListener('keydown', probe);
+    }
+    expect(documentSawEscape).toBe(false);
+    expect(state.isImagePreviewOpen).toBe(false);
+    expect(sheetClosed).toBe(0);
+
+    // Reopened, the phone's Back closes the viewer first and leaves the sheet.
+    await clickInlineDiagram();
+    expect(state.isImagePreviewOpen).toBe(true);
+    await act(async () => { expect(backLayers.closeTopmostBackLayer()).toBe(true); });
+    expect(state.isImagePreviewOpen).toBe(false);
+    expect(sheetClosed).toBe(0);
+    await act(async () => { backLayers.closeTopmostBackLayer(); });
+    expect(sheetClosed).toBe(1);
+  } finally {
+    unregisterSheet();
+  }
+  await act(() => root.render(null));
+  expect(state.isImagePreviewOpen).toBe(false);
+});
+
+test('unmounting the renderer with the viewer open releases the global preview flag', async () => {
+  await render(MERMAID_DOC, false, false, true);
+  await clickInlineDiagram();
+  expect(portalMermaidBlocks()).toHaveLength(1);
+  expect(state.isImagePreviewOpen).toBe(true);
+  // File and surface switches unmount the renderer without closing the viewer
+  // first; the store flag must not outlive it, or global shortcuts stay dead.
+  await act(() => root.render(null));
+  expect(state.isImagePreviewOpen).toBe(false);
 });

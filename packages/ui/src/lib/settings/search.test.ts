@@ -1,8 +1,11 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
+import { opencodeClient } from '@/lib/opencode/client';
 import type { I18nKey, I18nParams } from '@/lib/i18n/store';
 import { acmeTrackerDescriptor, linearLikeTrackerDescriptor } from '@/lib/trackers/descriptor.fixture';
 import { acmeDescriptor, githubLikeDescriptor, gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
 import { buildSettingsSearchResults, SETTINGS_ANCHOR_PAGES } from './search';
+import type { SettingsRuntimeContext } from './metadata';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { dict as ukDict } from '@/lib/i18n/messages/uk';
 
@@ -22,10 +25,87 @@ const runtimeCtx = {
   isLinux: false,
   routingAvailable: false,
   enterpriseMode: false,
-  jevBlockedByEnterprise: false,
+  jevBlockedByEnterprise: false, accountsAvailable: false,
 };
 
 describe('settings search', () => {
+  test('finds the desktop activity switch on every Notifications page that has it', () => {
+    for (const [context, expected] of [
+      [runtimeCtx, true],
+      [{ ...runtimeCtx, isDesktop: true }, true],
+      [{ ...runtimeCtx, isMobile: true }, true],
+      [{ ...runtimeCtx, isVSCode: true, isWeb: false }, false],
+    ] as const) {
+      const results = buildSettingsSearchResults({ query: 'desktop idle', runtimeCtx: context, t, getPageTitle: (page) => page });
+      expect(results.some((result) => result.id === 'notifications.desktop-active' && result.page === 'notifications')).toBe(expected);
+    }
+  });
+
+  test('finds the Machines list only where the policy allows other machines, the desktop included', () => {
+    for (const context of [
+      runtimeCtx,
+      { ...runtimeCtx, isMobile: true },
+      { ...runtimeCtx, isDesktop: true, remoteMachines: true },
+      { ...runtimeCtx, remoteMachines: false },
+      { ...runtimeCtx, isDesktop: true, remoteMachines: false },
+      { ...runtimeCtx, isVSCode: true, remoteMachines: true },
+    ]) {
+      const hubAvailable = !context.isVSCode && (!('remoteMachines' in context) || context.remoteMachines);
+      const listAvailable = hubAvailable;
+      for (const [query, id, available] of [
+        ['machines', 'machines.list', listAvailable],
+        ['ssh', 'machines.list', listAvailable],
+        ['instance', 'machines.list', listAvailable],
+        ['add machine', 'machines.add', listAvailable],
+        ['agent slots', 'machines.local-slots', hubAvailable],
+      ] as const) {
+        const results = buildSettingsSearchResults({ query, runtimeCtx: context, t, getPageTitle: (page) => page });
+        expect(results.some((result) => result.id === id && result.page === 'remote-instances')).toBe(available);
+      }
+    }
+  });
+
+  test('finds no Machines entry while the policy is still unknown, so nothing a policy would allow flickers away and nothing claims a policy', () => {
+    const found = buildSettingsSearchResults({ query: 'machines', runtimeCtx: { ...runtimeCtx, policyKnown: false, remoteMachines: false }, t, getPageTitle: (page) => page })
+      .filter((result) => result.page === 'remote-instances').map((result) => result.id);
+    expect(found).toEqual([]);
+  });
+
+  test('finds phone pairing only while the policy leaves devices a way in, and the Machines page only while it has something to show', () => {
+    const found = (query: string, context: Partial<SettingsRuntimeContext>) => buildSettingsSearchResults({ query, runtimeCtx: { ...runtimeCtx, ...context }, t, getPageTitle: (page) => page })
+      .filter((result) => result.page === 'remote-instances').map((result) => result.id);
+    expect(found('pairing', { remoteMachines: false })).toContain('remote-instances.client-auth');
+    expect(found('pairing', { remoteMachines: false, devicesBlocked: true })).toEqual([]);
+    expect(found('machines', { remoteMachines: false, devicesBlocked: true })).toEqual([]);
+    expect(found('machines', { isDesktop: true, remoteMachines: false, devicesBlocked: true })).toEqual([]);
+    expect(found('pairing', { remoteMachines: true, devicesBlocked: true })).not.toContain('remote-instances.client-auth');
+  });
+
+  test('finds the Chats defaults outside VS Code once the Chats root is known', async () => {
+    const homeInfo = spyOn(opencodeClient, 'getFilesystemHomeInfo').mockResolvedValue({ home: '/home/me', chatsRoot: '/home/me/.config/openchamber/chats' });
+    try {
+      await ensureChatsRootDirectory();
+      const ids = (query: string, ctx: typeof runtimeCtx) => buildSettingsSearchResults({ query, runtimeCtx: ctx, t, getPageTitle: (page) => page })
+        .map((result) => result.id);
+      expect(ids('chats model', runtimeCtx)).toContain('sessions.chats-default-model');
+      expect(ids('chats agent', runtimeCtx)).toContain('sessions.chats-default-agent');
+      expect(ids('chats model', { ...runtimeCtx, isVSCode: true })).not.toContain('sessions.chats-default-model');
+      expect(ids('default model', runtimeCtx)).toContain('sessions.default-model');
+    } finally {
+      homeInfo.mockRestore();
+    }
+  });
+
+  test('finds the custom endpoint API format by its localized label wherever the editable endpoint shows', () => {
+    const label = ukDict['settings.classification.custom.format.label'];
+    const found = (ctx: typeof runtimeCtx) => buildSettingsSearchResults({ query: label, runtimeCtx: ctx, t: (key) => ukDict[key], getPageTitle: (page) => page })
+      .some((result) => result.id === 'providers.classification.format' && result.page === 'providers');
+    expect(found({ ...runtimeCtx, routingAvailable: true })).toBe(true);
+    expect(found(runtimeCtx)).toBe(false);
+    expect(found({ ...runtimeCtx, routingAvailable: true, enterpriseMode: true })).toBe(false);
+    expect(found({ ...runtimeCtx, routingAvailable: true, isVSCode: true })).toBe(false);
+  });
+
   test('uses the subscribed voice settings snapshot when one is supplied', () => {
     const voiceSettings = {
       showMessageTTSButtons: true,
@@ -106,6 +186,20 @@ describe('settings search', () => {
     }
   });
 
+  test('finds the Overview shortcut only when the server enables Overview', () => {
+    for (const overviewFeatureAvailable of [false, true]) {
+      const results = buildSettingsSearchResults({
+        query: 'overview',
+        runtimeCtx: { ...runtimeCtx, overviewFeatureAvailable },
+        t,
+        getPageTitle: (page) => page,
+      });
+
+      expect(results.some((result) => result.id === 'shortcuts.action.open_overview'))
+        .toBe(overviewFeatureAvailable);
+    }
+  });
+
   test('finds the scrollbar preference on every surface', () => {
     for (const context of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isVSCode: true }, { ...runtimeCtx, isMobile: true }]) {
       const results = buildSettingsSearchResults({
@@ -114,9 +208,26 @@ describe('settings search', () => {
         t,
         getPageTitle: (page) => page,
       });
-      expect(results.find((result) => result.id === 'appearance.scrollbars')?.page).toBe('appearance');
+      // General's Panels section holds it; VS Code has no such section and keeps it on Appearance.
+      const expected = context.isVSCode
+        ? { id: 'appearance.scrollbars-vscode', page: 'appearance' }
+        : { id: 'appearance.scrollbars', page: 'general' };
+      expect(results.find((result) => result.id === expected.id)?.page).toBe(expected.page);
     }
   });
+
+  test('finds the provider logo wherever it can be uploaded', () => {
+    for (const context of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isMobile: true }, { ...runtimeCtx, isVSCode: true }]) {
+      const results = buildSettingsSearchResults({
+        query: 'logo',
+        runtimeCtx: context,
+        t,
+        getPageTitle: (page) => page,
+      });
+      expect(results.find((result) => result.id === 'providers.logo')?.page).toBe(context.isVSCode ? undefined : 'providers');
+    }
+  });
+
   test('finds Linear connect on the integrations page when the server serves Linear', () => {
     const results = buildSettingsSearchResults({
       query: 'linear',

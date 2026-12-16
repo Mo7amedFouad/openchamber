@@ -76,6 +76,7 @@ mock.module('@/lib/opencode/client', () => ({
     setDirectory: () => undefined,
     clearConfigCache: () => undefined,
     learnMessagePageShellsSupport: () => undefined,
+    supportsSessionWindow: async () => false,
     listProjects: async () => [],
     getFilesystemHome: async () => '/home',
     getLocation: async () => ({
@@ -460,27 +461,36 @@ describe('SyncProvider sibling watchdog reads', () => {
       }
       const failedReads = () => discoveryReads.filter((directory) => directory === DIRECTORY).length
       const healthyReads = () => discoveryReads.filter((directory) => directory === otherDirectory).length
-      // The page helper retains its three attempts, 500 then 1000 ms apart.
-      await advance(10_000)
+      // A live stream delivers every child's `session.created`: nothing is
+      // listed until a gap. Before, both directories were listed every 15 s.
+      await advance(19_000)
+      expect(failedReads()).toBe(0)
+      expect(healthyReads()).toBe(0)
+      // The fixture's stream stalls, so each stale resync is a gap that owes
+      // one discovery. The page helper retains its three attempts, 500 then
+      // 1000 ms apart.
+      await advance(4_000)
       expect(failedReads()).toBe(3)
-      await advance(25_000)
+      expect(healthyReads()).toBe(1)
+      await advance(27_000)
       expect(failedReads()).toBe(3)
       expect(healthyReads()).toBe(3)
-      expect(statusReads.filter((directory) => directory === DIRECTORY)).toHaveLength(9)
-      expect(sessionReads.filter((directory) => directory === DIRECTORY)).toHaveLength(2)
-      await advance(10_000)
+      expect(statusReads.filter((directory) => directory === DIRECTORY)).toHaveLength(11)
+      expect(sessionReads.filter((directory) => directory === DIRECTORY)).toHaveLength(3)
+      await advance(7_000)
       expect(failedReads()).toBe(6)
-      await advance(55_000)
+      // The failed directory waits out its doubled delay; the gaps after it
+      // keep the discovery owed rather than adding reads.
+      await advance(58_000)
       expect(failedReads()).toBe(6)
-      await advance(10_000)
-      expect(failedReads()).toBe(9)
+      expect(healthyReads()).toBe(7)
       failing = false
-      await advance(65_000)
+      await advance(10_000)
+      expect(failedReads()).toBe(8)
+      await advance(15_000)
+      expect(failedReads()).toBe(9)
+      await advance(15_000)
       expect(failedReads()).toBe(10)
-      await advance(15_000)
-      expect(failedReads()).toBe(11)
-      await advance(15_000)
-      expect(failedReads()).toBe(12)
     })
   })
 })
@@ -521,7 +531,9 @@ describe('SyncProvider active-session watchdog status poll', () => {
         const manager = getSyncChildStores()
         const store = manager.getChild(DIRECTORY)
         if (!store) throw new Error('Directory store was not created')
-        const otherDirectory = '/repo/healthy'
+        // Active status reads share one request per machine. A healthy machine
+        // must keep polling while the host backs off.
+        const otherDirectory = '/nodes/a1b2c3d4e5f6/repo/healthy'
         const other = manager.ensureChild(otherDirectory)
         for (const { directory, child } of [{ directory: DIRECTORY, child: store }, { directory: otherDirectory, child: other }]) {
           const id = directory === DIRECTORY ? 'ses_parent' : 'ses_healthy'

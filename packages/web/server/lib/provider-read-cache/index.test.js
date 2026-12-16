@@ -111,6 +111,30 @@ describe('provider read cache', () => {
     expect(other.calls.status).toBe(2);
   });
 
+  it.each([null, false, 7, 'ready', [], { connected: 0 }, { connected: 'false' }])('keeps a JSON answer without a false connected field: %j', async (body) => {
+    const { app, calls } = setup({ answer: () => body });
+    await request(app).get('/api/source-control/github/pulls/list').expect(200);
+    const cached = await request(app).get('/api/source-control/github/pulls/list').expect(200);
+    expect(cached.body).toEqual(body);
+    expect(calls.list).toBe(1);
+  });
+
+  it.each([null, false, 7, 'ready', [], { item: 'ENG-12' }, { item: { identifier: 12 } }])('leaves an unrelated tracker answer cached on item refresh: %j', async (body) => {
+    const cache = createProviderReadCache({ trackerIds: ['linear'] });
+    const app = express();
+    app.use(cache.middleware);
+    let reads = 0;
+    app.get('/api/tracker/linear/items/get', (_req, res) => {
+      reads += 1;
+      res.json(body);
+    });
+    await request(app).get('/api/tracker/linear/items/get').expect(200);
+    await request(app).post('/api/tracker/linear/read-cache/refresh?scope=item&identifier=ENG-12').expect(200);
+    const cached = await request(app).get('/api/tracker/linear/items/get').expect(200);
+    expect(cached.body).toEqual(body);
+    expect(reads).toBe(1);
+  });
+
   it('forgets a provider\'s answers after a change to it, including one still in flight', async () => {
     const { app, cache, calls, hold } = setup();
     await request(app).get('/api/source-control/github/pulls/list').expect(200);
@@ -126,6 +150,53 @@ describe('provider read cache', () => {
     await settled;
     await request(app).get('/api/source-control/github/pulls/list?page=2').expect(200);
     expect(calls.list).toBe(4);
+  });
+
+  it('starts a fresh provider read when a write made the shared one stale', async () => {
+    const cache = createProviderReadCache({ trackerIds: ['linear'], now: () => 1_000 });
+    const app = express();
+    app.use(cache.middleware);
+    let reads = 0;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    app.get('/api/tracker/linear/items/get', async (_req, res) => {
+      reads += 1;
+      const version = reads;
+      if (version === 1) await gate;
+      res.json({ connected: true, item: { identifier: 'ENG-12', comments: version === 1 ? [] : [{ id: 'c-2' }] } });
+    });
+    app.post('/api/tracker/linear/comments', (_req, res) => res.json({ connected: true, comment: { id: 'c-2' } }));
+
+    const stale = request(app).get('/api/tracker/linear/items/get').then((response) => response);
+    await vi.waitFor(() => expect(reads).toBe(1));
+    await request(app).post('/api/tracker/linear/comments').send({ identifier: 'ENG-12', body: 'Fixed' }).expect(200);
+
+    const fresh = await request(app).get('/api/tracker/linear/items/get').expect(200);
+    expect(fresh.body.item.comments).toEqual([{ id: 'c-2' }]);
+    expect(reads).toBe(2);
+
+    release();
+    expect((await stale).body.item.comments).toEqual([]);
+
+    const cached = await request(app).get('/api/tracker/linear/items/get').expect(200);
+    expect(cached.body.item.comments).toEqual([{ id: 'c-2' }]);
+    expect(reads).toBe(2);
+  });
+
+  it('does not make a read started after a switch join one already in flight', async () => {
+    const { app, cache, calls, hold } = setup();
+    const release = hold();
+    const before = request(app).get('/api/source-control/github/pulls/list?page=1').then((response) => response);
+    await vi.waitFor(() => expect(calls.list).toBe(1));
+    // The account changes while the first read is still at the provider.
+    cache.clear();
+    const after = request(app).get('/api/source-control/github/pulls/list?page=1').then((response) => response);
+    await vi.waitFor(() => expect(calls.list).toBe(2));
+    release();
+    await Promise.all([before, after]);
+    // The stale answer is never cached: the read after the switch answers the next one.
+    await request(app).get('/api/source-control/github/pulls/list?page=1').expect(200);
+    expect(calls.list).toBe(2);
   });
 
   it('forgets a provider\'s answers when asked to refresh, and only that provider\'s', async () => {
@@ -183,6 +254,23 @@ describe('provider read cache', () => {
     await request(app).post('/api/linear/read-cache/refresh').query({ scope: 'lists' }).expect(200);
     await reads();
     expect(calls).toEqual({ tracker: 3, legacy: 3 });
+  });
+
+  it('keeps the account in a scoped tracker list key, so one account never answers another', async () => {
+    const cache = createProviderReadCache({ trackerIds: ['linear'], now: () => 1_000 });
+    const app = express();
+    app.use(cache.middleware);
+    const calls = [];
+    app.get('/api/tracker/linear/items/list', (req, res) => {
+      calls.push(`${String(req.query.account)}:${String(req.query.savedFilter)}`);
+      res.json({ connected: true, items: [], cursor: null, hasMore: false });
+    });
+    await request(app).get('/api/tracker/linear/items/list').query({ savedFilter: 'f-1', account: 'u-1' }).expect(200);
+    await request(app).get('/api/tracker/linear/items/list').query({ savedFilter: 'f-1', account: 'u-1' }).expect(200);
+    expect(calls).toEqual(['u-1:f-1']);
+    // The same filter ID in the other account is another read.
+    await request(app).get('/api/tracker/linear/items/list').query({ savedFilter: 'f-1', account: 'u-2' }).expect(200);
+    expect(calls).toEqual(['u-1:f-1', 'u-2:f-1']);
   });
 
   it('forgets one tracker item by its identifier and reports it', async () => {
@@ -260,5 +348,17 @@ describe('provider read cache with trackers that attach while the server runs', 
     await request(app).get('/api/linear/issues/list');
     await request(app).get('/api/linear/issues/list');
     expect(reads).toBe(5);
+  });
+
+  it('never shares the reads of a tracker whose sign-in its own service holds', async () => {
+    const cache = createProviderReadCache({ now: () => 1_000, trackerIds: { list: () => ['ext-yt', 'ext-gh'], uncached: (provider) => provider === 'ext-yt' } });
+    const app = express();
+    app.use(cache.middleware);
+    const reads = { 'ext-yt': 0, 'ext-gh': 0 };
+    app.get('/api/tracker/:provider/items/:read', (req, res) => { reads[req.params.provider] += 1; res.json({ connected: true, items: [], cursor: null, hasMore: false }); });
+    for (const provider of ['ext-yt', 'ext-gh']) {
+      for (const path of ['items/list?state=open', 'items/get?id=PROJ-1', 'items/list?state=open', 'items/get?id=PROJ-1']) await request(app).get(`/api/tracker/${provider}/${path}`);
+    }
+    expect(reads).toEqual({ 'ext-yt': 4, 'ext-gh': 2 });
   });
 });

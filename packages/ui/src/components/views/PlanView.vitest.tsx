@@ -11,7 +11,7 @@ type PlanFixture = {
   writes: string[];
 };
 
-const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>) => {
+const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, options: { raw?: string; viewMode?: 'edit' | 'preview' } = {}) => {
   const dom = new Window({ url: 'http://runtime.test' });
   const originals = new Map<string, PropertyDescriptor | undefined>();
   for (const [name, value] of Object.entries({
@@ -28,13 +28,15 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>) => {
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   }
   const previousFetch = globalThis.fetch;
-  const stored = { raw: '# Plan A\n\nOriginal' };
+  const stored = { raw: options.raw ?? '# Plan A\n\nOriginal' };
+  if (options.viewMode) dom.localStorage.setItem('openchamber:plan:md-viewer-mode', JSON.stringify(options.viewMode));
   const link = { id: 'A', file: 'A.md', title: 'Plan A', createdAt: 1, pinned: false };
   const writes: string[] = [];
   globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://runtime.test');
     if (url.pathname === '/api/fs/home') return Response.json({ home: '/fixture' });
     if (url.pathname === '/api/config/settings') return Response.json({});
+    if (url.pathname === '/api/magic-prompts') return Response.json({ version: 1, overrides: {} });
     if (url.pathname.endsWith('/event')) return new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } });
     if (url.pathname.endsWith('/plans/A')) {
       if (init?.method === 'PUT') {
@@ -118,15 +120,97 @@ test('an open plan takes agent saves and file edits while clean and keeps unsave
     await wait(450);
     expect(writes).toEqual(['# Plan A\n\nAgent edit\nMine']);
     expect(stored.raw).toBe('# Plan A\n\nAgent edit\nMine');
+  }, { viewMode: 'edit' });
+});
+
+test('a plan opens to read without repeating its title, and an empty one opens to be written', async () => {
+  await withPlanView(async ({ host }) => {
+    expect(host.querySelector('.cm-editor')).toBeNull();
+    const preview = host.querySelector('.typography-markdown-body');
+    expect(preview?.textContent).toContain('Original');
+    expect(preview?.querySelector('h1')).toBeNull();
   });
+  await withPlanView(async ({ host }) => {
+    expect(host.querySelector('.cm-editor')).not.toBeNull();
+  }, { raw: '# Plan A\n' });
+});
+
+test('Run on several models opens the multi-run composer on the plan, in the plan\'s project, with separate worktrees', async () => {
+  const { useProjectsStore } = await import('@/stores/useProjectsStore');
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const { useSessionUIStore } = await import('@/sync/session-ui-store');
+  const previousProjects = useProjectsStore.getState();
+  // Another project is active: the run still starts in the plan's own project.
+  useProjectsStore.setState({
+    projects: [
+      { id: 'other', path: '/other', label: 'Other', addedAt: 1 },
+      { id: 'plan-fixture', path: '/plan-fixture', label: 'Plan fixture', addedAt: 2 },
+    ],
+    activeProjectId: 'other',
+  });
+  try {
+    await withPlanView(async ({ host, wait }) => {
+      const implement = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Implement');
+      if (!implement) throw new Error('Missing Implement');
+      await act(async () => { implement.click(); });
+      await wait(30);
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent === 'Run on several models');
+      if (!item) throw new Error('Missing Run on several models');
+      await act(async () => { item.click(); });
+      await wait(50);
+
+      const request = useUIStore.getState().parallelComposerRequest;
+      expect(request?.isolate).toBe(true);
+      expect(request?.plan).toEqual({ projectRef: { id: 'plan-fixture', path: '/plan-fixture' }, planId: 'A' });
+      // The lanes get the Implement instructions and, with no plan file, the plan itself.
+      expect(request?.prompt.startsWith('Implement this plan: Plan A\n\n')).toBe(true);
+      expect(request?.prompt).toContain('The plan is already agreed; implement it end-to-end');
+      expect(request?.prompt.endsWith('# Plan A\n\nOriginal')).toBe(true);
+      const draft = useSessionUIStore.getState().newSessionDraft;
+      expect(draft.open).toBe(true);
+      expect(draft.selectedProjectId).toBe('plan-fixture');
+    });
+  } finally {
+    useUIStore.setState({ parallelComposerRequest: null });
+    useSessionUIStore.getState().closeNewSessionDraft();
+    useProjectsStore.setState({ projects: previousProjects.projects, activeProjectId: previousProjects.activeProjectId });
+  }
+});
+
+test('a phone, where runs are not launched, gets no Run on several models', async () => {
+  const { useUIStore } = await import('@/stores/useUIStore');
+  useUIStore.setState({ isMobile: true });
+  try {
+    await withPlanView(async ({ host, wait }) => {
+      const implement = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Implement');
+      if (!implement) throw new Error('Missing Implement');
+      await act(async () => { implement.click(); });
+      await wait(30);
+      const labels = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((entry) => entry.textContent);
+      expect(labels).toEqual(['Send to new session', 'Send to new worktree session']);
+    });
+  } finally {
+    useUIStore.setState({ isMobile: false });
+  }
 });
 
 test('only the Implement send dialog offers Run as goal', async () => {
   await withPlanView(async ({ host, wait }) => {
-    const openSendDialog = async (actionLabel: string) => {
-      const trigger = host.querySelector<HTMLButtonElement>(`button[aria-label="${actionLabel}"]`);
-      if (!trigger) throw new Error(`Missing ${actionLabel}`);
-      await act(async () => { trigger.click(); });
+    const click = async (element: HTMLElement | null | undefined, name: string) => {
+      if (!element) throw new Error(`Missing ${name}`);
+      await act(async () => { element.click(); });
+      await wait(30);
+    };
+    const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent?.trim() === label);
+    const openSendDialog = async (actionLabel: 'Improve' | 'Implement') => {
+      if (actionLabel === 'Implement') {
+        // A worded button: what a plan is for.
+        await click([...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Implement'), 'Implement');
+      } else {
+        // Improve lives in More actions, as a submenu.
+        await click(host.querySelector<HTMLButtonElement>('button[aria-label="More actions"]'), 'More actions');
+        await click(menuItem('Improve'), 'Improve');
+      }
       const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent === 'Send to new session');
       if (!item) throw new Error(`Missing send item under ${actionLabel}`);
       await act(async () => { item.click(); });

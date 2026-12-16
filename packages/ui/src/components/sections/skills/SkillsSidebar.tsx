@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
@@ -18,13 +19,14 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu';
-import { selectSkillPoliciesForDirectory, selectSkillsForDirectory, useSkillsStore, type DiscoveredSkill } from '@/stores/useSkillsStore';
+import { invalidateSkillsLoadCache, selectSkillPoliciesForDirectory, selectSkillsForDirectory, useSkillsStore, type DiscoveredSkill } from '@/stores/useSkillsStore';
 import { getSkillSwitchState } from '@/stores/skillSwitch';
+import { mcpSkillServer, skillDeletionTarget } from './skillLocations';
+import { McpSkillsCheckbox } from './McpSkillsCheckbox';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useShallow } from 'zustand/react/shallow';
 import { cn } from '@/lib/utils';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
-import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
 import { SettingsSidebarNoMatches, SettingsSidebarSearch } from '@/components/sections/shared/SettingsSidebarSearch';
 import { matchesRankQuery } from '@/lib/search/fuzzySearch';
 import { SidebarGroup } from '@/components/sections/shared/SidebarGroup';
@@ -68,13 +70,9 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
     getSkillDetail: s.getSkillDetail,
   })));
 
-  // Settings browses whichever project its own selector points at; the app
-  // stays where it is.
   const settingsDirectory = useSettingsDirectory();
   const skills = useSkillsStore((state) => selectSkillsForDirectory(state, settingsDirectory));
   const policies = useSkillsStore((state) => selectSkillPoliciesForDirectory(state, settingsDirectory));
-  // Why agents cannot use a skill: its switch is off, or a rule the switch
-  // cannot change (a wildcard) blocks it.
   const offReason = (skill: DiscoveredSkill): SkillOffReason => {
     if (!policies) return null;
     const state = getSkillSwitchState(policies, skill.id);
@@ -90,7 +88,6 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
   const bgClass = 'bg-background';
 
   const handleCreateNew = () => {
-    // Generate unique name
     const baseName = 'new-skill';
     let newName = baseName;
     let counter = 1;
@@ -99,7 +96,6 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
       counter++;
     }
 
-    // Set draft and open the page for editing
     setSkillDraft({ name: newName, scope: 'user', source: 'opencode', description: '' });
     setSelectedSkill(newName);
     onItemSelect?.();
@@ -115,13 +111,15 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
     if (!deleteDialogSkill) {
       return;
     }
-    if (isBuiltInSkill(deleteDialogSkill)) {
+    if (isBuiltInSkill(deleteDialogSkill) || !skills.some(skill => skill.path === deleteDialogSkill.path
+      && skill.name === deleteDialogSkill.name && skill.scope === deleteDialogSkill.scope && skill.source === deleteDialogSkill.source)) {
       setDeleteDialogSkill(null);
       return;
     }
 
     setIsDeletePending(true);
-    const success = await deleteSkill(deleteDialogSkill.name, settingsDirectory);
+    const target = skillDeletionTarget(deleteDialogSkill, settingsDirectory);
+    const success = target && await deleteSkill(target.name, target.directory, target.location);
     if (success) {
       toast.success(t('settings.skills.sidebar.toast.skillDeleted', { name: deleteDialogSkill.name }));
       setDeleteDialogSkill(null);
@@ -143,19 +141,17 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
       newName = `${baseName}-copy-${copyNumber}`;
     }
 
-    // Get full skill detail to copy
     const detail = await getSkillDetail(skill.name, settingsDirectory);
     if (!detail) {
       toast.error(t('settings.skills.sidebar.toast.duplicateLoadFailed'));
       return;
     }
 
-    // Set draft with prefilled values from source skill
       setSkillDraft({
         name: newName,
         scope: skill.scope || 'user',
         source: skill.source || 'opencode',
-        description: detail.sources.md.fields.includes('description') ? '' : '', // Will be populated from page
+        description: detail.sources.md.fields.includes('description') ? '' : '',
         instructions: '',
       });
     setSelectedSkill(newName);
@@ -192,7 +188,6 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
       return;
     }
 
-    // Rename in place on disk so SKILL.md body and supporting files are preserved.
     const success = await renameSkill(renameDialogSkill.name, sanitizedName, settingsDirectory);
     if (success) {
       toast.success(t('settings.skills.sidebar.toast.skillRenamed', { name: sanitizedName }));
@@ -204,19 +199,18 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
     setRenameDialogSkill(null);
   };
 
-  // Separate project and user skills
   const shownSkills = skills.filter((skill) => matchesRankQuery([skill.name, skill.description], query));
   const projectSkills = shownSkills.filter((s) => s.scope === 'project');
   const userSkills = shownSkills.filter((s) => s.scope === 'user');
 
-  // Helper: group a list of skills by their domain folder
   function groupSkillsByFolder(list: DiscoveredSkill[]) {
-    const groups: Record<string, DiscoveredSkill[]> = {};
+    const groups: Record<string, DiscoveredSkill[]> = Object.create(null);
     const ungrouped: DiscoveredSkill[] = [];
     for (const skill of list) {
-      if (skill.group) {
-        if (!groups[skill.group]) groups[skill.group] = [];
-        groups[skill.group].push(skill);
+      const group = mcpSkillServer(skill) ?? skill.group;
+      if (group) {
+        if (!groups[group]) groups[group] = [];
+        groups[group].push(skill);
       } else {
         ungrouped.push(skill);
       }
@@ -251,6 +245,7 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
           </Button>
         </div>
         {skills.length > 0 ? <SettingsSidebarSearch value={query} onChange={setQuery} /> : null}
+        <McpSkillsCheckbox onChanged={() => { invalidateSkillsLoadCache(settingsDirectory); void loadSkills(settingsDirectory); }} />
       </div>
 
       <ScrollableOverlay outerClassName="flex-1 min-h-0" className="space-y-1 px-3 py-2 overflow-x-hidden">
@@ -405,7 +400,6 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
         </DialogContent>
       </Dialog>
 
-      {/* Rename Dialog */}
       <Dialog open={renameDialogSkill !== null} onOpenChange={(open) => !open && setRenameDialogSkill(null)}>
         <DialogContent>
           <DialogHeader>
@@ -448,7 +442,6 @@ type SkillOffReason = 'switch' | 'policy' | null;
 
 interface SkillListItemProps {
   skill: DiscoveredSkill;
-  /** Why agents cannot use this skill, or null when they can. */
   off: SkillOffReason;
   isSelected: boolean;
   onSelect: () => void;
@@ -526,7 +519,7 @@ const SkillListItem: React.FC<SkillListItemProps> = ({
           <DropdownMenuTrigger asChild>
             <Button size="sm"
               variant="ghost"
-              className="h-6 w-6 px-0 flex-shrink-0 -me-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100"
+              className="h-6 w-6 px-0 flex-shrink-0 -me-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 pointer-fine:hidden"
             >
               <Icon name="more" className="h-3.5 w-3.5" />
             </Button>

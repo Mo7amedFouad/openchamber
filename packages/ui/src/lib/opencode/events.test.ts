@@ -40,6 +40,23 @@ describe("translateWireEvent", () => {
     })
   })
 
+  test("session.created of a workflow agent names the session that ran it as the parent", () => {
+    const [event] = translateWireEvent({
+      ...base,
+      type: "session.created",
+      durable,
+      data: {
+        sessionID: "ses_agent",
+        projectID: "proj_1",
+        location: { directory: "/repo" },
+        slug: "agent",
+        version: "2.3.0",
+        metadata: { openchamber: { kind: "workflow-agent", parentID: "ses_parent" } },
+      },
+    })
+    expect(event?.type === "session.created" && event.properties.info.parentID).toBe("ses_parent")
+  })
+
   test("session.forked carries the fork and parent ids (2.x sends no session.created for a fork)", () => {
     const forked = translateWireEvent({
       ...base,
@@ -138,11 +155,28 @@ describe("translateWireEvent", () => {
     })
     expect(events[0]).toEqual({
       type: "message.updated",
-      properties: { info: { id: "msg_u", sessionID: "ses_1", role: "user", time: { created: 1000 }, metadata: { source: "chat" } } },
+      properties: { info: { id: "msg_u", sessionID: "ses_1", role: "user", time: { created: 1000 }, metadata: { source: "chat" }, pending: true } },
     })
     expect(events[1]).toMatchObject({
       type: "message.parts.replaced",
-      properties: { messageID: "msg_u", parts: [{ id: partIds.userText("msg_u"), type: "text", text: "hi" }] },
+      properties: { messageID: "msg_u", parts: [{ id: partIds.userText("msg_u"), type: "text", text: "hi" }], whilePending: true },
+    })
+  })
+
+  test("skills attached to a prompt entering the inbox reach the live user message", () => {
+    const events = translateWireEvent({
+      ...base,
+      type: "session.inbox.enqueued",
+      durable,
+      data: {
+        sessionID: "ses_1",
+        inboxID: "msg_u",
+        item: { type: "user", delivery: "steer", payload: { text: "Follow $demo", skills: [{ id: "demo", name: "Demo" }] } },
+      },
+    })
+    expect(events[0]).toEqual({
+      type: "message.updated",
+      properties: { info: { id: "msg_u", sessionID: "ses_1", role: "user", time: { created: 1000 }, skills: [{ id: "demo", name: "Demo" }], pending: true, steer: true } },
     })
   })
 
@@ -163,18 +197,18 @@ describe("translateWireEvent", () => {
     }])
   })
 
-  test("assistant steps create the message, then patch it on completion", () => {
+  test("assistant steps use the request start time, then patch the message on completion", () => {
     const started = translateWireEvent({
       ...base,
       type: "session.step.started",
       durable,
-      data: { sessionID: "ses_1", assistantMessageID: "msg_a", agent: "build", model: { id: "m", providerID: "p" }, started: 1000 },
+      data: { sessionID: "ses_1", assistantMessageID: "msg_a", agent: "build", model: { id: "m", providerID: "p" }, started: 900 },
     })
     expect(started).toEqual([
       {
         type: "message.updated",
         properties: {
-          info: { id: "msg_a", sessionID: "ses_1", role: "assistant", time: { created: 1000 }, agent: "build", providerID: "p", modelID: "m" },
+          info: { id: "msg_a", sessionID: "ses_1", role: "assistant", time: { created: 900 }, agent: "build", providerID: "p", modelID: "m" },
         },
       },
     ])
@@ -200,6 +234,21 @@ describe("translateWireEvent", () => {
         },
       },
     ])
+  })
+
+  test("completed compaction events retain the model that wrote the summary", () => {
+    const model = { providerID: "summary-provider", id: "summary-model" }
+    const events = translateWireEvent({
+      ...base, type: "session.compaction.ended", durable,
+      data: { sessionID: "ses_1", reason: "auto", text: "Summary", model },
+    })
+    expect(events[0]).toMatchObject({ properties: { info: { role: "compaction", status: "completed", model } } })
+    const legacy = translateWireEvent({
+      ...base, type: "session.compaction.ended", durable,
+      data: { sessionID: "ses_1", reason: "auto", text: "Summary" },
+    })
+    expect(legacy[0]).toMatchObject({ properties: { info: { role: "compaction", status: "completed", summary: "Summary" } } })
+    expect(legacy[0]).not.toHaveProperty("properties.info.model")
   })
 
   test("text streams as a part, deltas, then a final snapshot", () => {
@@ -335,7 +384,7 @@ describe("translateWireEvent", () => {
       [{ ...base, type: "command.updated", data: {} }, "command"],
       [{ ...base, type: "skill.updated", data: {} }, "skill"],
       [{ ...base, type: "plugin.updated", data: {} }, "plugin"],
-      [{ ...base, type: "credential.updated", data: {} }, "credential"],
+      [{ ...base, type: "credential.updated", data: { integrationID: "openai", credentialID: "cred_1" } }, "credential"],
       [{ ...base, type: "credential.switched", data: { integrationID: "openai", credentialID: null } }, "credential"],
       [
         { ...base, type: "project.updated", data: { id: "proj", canonical: "/repo", time: { created: 1, updated: 1, active: 1 }, sandboxes: [] } },
@@ -396,11 +445,15 @@ describe("translateWireEvent", () => {
       .toEqual([{ type: "mcp.status.changed", properties: { server: "filesystem" } }])
   })
 
+  test("integration status changes refresh the integration catalog", () => {
+    expect(translateWireEvent({ ...base, type: "integration.updated", data: {} }))
+      .toEqual([{ type: "catalog.updated", properties: { kind: "integration" } }])
+  })
+
   test("events the sync layer does not model translate to nothing", () => {
     const ignored: OpenCodeEvent[] = [
       { ...base, type: "session.inbox.delivery.changed", durable, data: { sessionID: "ses_1", inboxID: "in_1", delivery: "queue" } },
       { ...base, type: "tui.toast.show", data: { message: "x", variant: "info" } },
-      { ...base, type: "integration.updated", data: {} },
       { ...base, type: "worktree.updated", data: { projectID: "proj" } },
     ]
     for (const event of ignored) expect(translateWireEvent(event)).toEqual([])
@@ -430,6 +483,22 @@ describe("routing helpers", () => {
     expect(syncEventSessionID(created)).toBe("ses_1")
     expect(syncEventMessageID(created)).toBe("msg_a")
     expect(messageIdFromEvent("evt_abc")).toBe("msg_abc")
+  })
+})
+
+describe("background jobs", () => {
+  test("an image job update says whether it still runs, and other kinds are not reported", () => {
+    const image = { kind: "image" as const, id: "image_1", sessionID: "ses_1", status: "running" as const, title: "dot", path: "/tmp/image_1", model: "fake/pic", time: { started: Date.now() } }
+    expect(translateWireEvent({ ...base, type: "experimental.job.updated", data: { info: image } })).toEqual([
+      { type: "image.job.updated", properties: { id: "image_1", sessionID: "ses_1", job: { id: "image_1", sessionID: "ses_1", path: "/tmp/image_1", model: "fake/pic", startedAt: image.time.started } } },
+    ])
+    expect(translateWireEvent({ ...base, type: "experimental.job.updated", data: { info: { ...image, status: "cancelled" } } })).toEqual([
+      { type: "image.job.updated", properties: { id: "image_1", sessionID: "ses_1", job: null } },
+    ])
+    // A running record without its file, or a status OpenCode does not send, ends nothing.
+    expect(translateWireEvent({ ...base, type: "experimental.job.updated", data: { info: { ...image, path: "" } } })).toEqual([])
+    expect(translateWireEvent({ ...base, type: "experimental.job.updated", data: { info: { ...image, status: "paused" } } } as never)).toEqual([])
+    expect(translateWireEvent({ ...base, type: "experimental.job.updated", data: { info: { kind: "shell", id: "sh_1", sessionID: "ses_1", status: "running", title: "x", shellID: "sh_1", command: "x", time: { started: 1 } } } })).toEqual([])
   })
 })
 

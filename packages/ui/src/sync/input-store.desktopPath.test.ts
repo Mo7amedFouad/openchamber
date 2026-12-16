@@ -1,9 +1,11 @@
-import { afterAll, expect, mock, test } from 'bun:test';
+import { afterAll, expect, mock, spyOn, test } from 'bun:test';
 import { strToU8, zipSync } from 'fflate';
 import { attachmentBasename, attachmentWireName } from '@/lib/attachmentIdentity';
 
+let decodeHeic = async (): Promise<Blob> => new Blob(['jpeg-data'], { type: 'image/jpeg' });
+
 mock.module('heic2any', () => ({
-  default: async () => new Blob(['jpeg-data'], { type: 'image/jpeg' }),
+  default: async () => decodeHeic(),
 }));
 
 /**
@@ -34,6 +36,10 @@ Object.defineProperty(globalThis, 'window', {
   configurable: true,
   writable: true,
   value: {
+    // The OpenCode client the store imports subscribes to runtime switches.
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    location: { search: '' },
     __OPENCHAMBER_ELECTRON__: { runtime: 'electron' },
     __OPENCHAMBER_LOCAL_ORIGIN__: origin,
     __OPENCHAMBER_API_BASE_URL__: origin,
@@ -223,3 +229,109 @@ for (const extension of ['heic', 'heif']) {
     if (file) expect(attachmentBasename(attachmentWireName(file))).toBe(file.filename);
   });
 }
+
+test('a HEIC the decoder cannot read still goes as a note naming its path on desktop', async () => {
+  const { useInputStore } = await import('./input-store');
+  const { opencodeClient } = await import('@/lib/opencode/client');
+  const write = spyOn(opencodeClient, 'writeOpenCodeTempFiles');
+  useInputStore.getState().clearAttachedFiles();
+  decodeHeic = async () => {
+    throw new Error('ERR_LIBHEIF format not supported');
+  };
+  try {
+    // The documented desktop fallback: a file the client cannot prepare goes
+    // as a note naming its path on the shared disk, so the agent can convert
+    // it with its own tools.
+    expect(
+      await useInputStore.getState().addAttachedFile(new File(['heic-data'], 'IMG_4015.heic', { type: 'image/heic' })),
+    ).toBe(true);
+    const [file] = useInputStore.getState().attachedFiles;
+    expect(file?.mimeType).toBe('text/plain');
+    expect(file?.filename).toBe('IMG_4015.heic');
+    expect(await file?.file?.text()).toContain('/Users/me/Documents/IMG_4015.heic');
+    // The file is already on the shared disk, so nothing is copied.
+    expect(write).not.toHaveBeenCalled();
+  } finally {
+    write.mockRestore();
+    decodeHeic = async () => new Blob(['jpeg-data'], { type: 'image/jpeg' });
+  }
+});
+
+test('a document attached as is keeps its bytes for Send even with a path on disk, which a remote OpenCode cannot open', async () => {
+  const { useInputStore } = await import('./input-store');
+  const { opencodeClient } = await import('@/lib/opencode/client');
+  const write = spyOn(opencodeClient, 'writeOpenCodeTempFiles');
+  useInputStore.getState().clearAttachedFiles();
+  try {
+    expect(
+      await useInputStore.getState().addAttachedFile(new File(['docx'], 'report.docx'), undefined, undefined, { saveOnSend: 'reference' }),
+    ).toBe(true);
+    const [file] = useInputStore.getState().attachedFiles;
+    expect(file?.saveOnSend).toBe(true);
+    expect(file?.agentPath).toBeUndefined();
+    expect(write).not.toHaveBeenCalled();
+  } finally {
+    write.mockRestore();
+  }
+});
+
+test('each of two attaches running at once is told its own file', async () => {
+  const { useInputStore } = await import('./input-store');
+  const store = useInputStore.getState();
+  store.clearAttachedFiles();
+  const landed: Record<string, string | undefined> = {};
+
+  await Promise.all(['first.txt', 'second.txt'].map((name) => store.addAttachedFile(
+    new File([name], name, { type: 'text/plain' }),
+    undefined,
+    ([file]) => { landed[name] = file?.filename; },
+  )));
+
+  expect(landed).toEqual({ 'first.txt': 'first.txt', 'second.txt': 'second.txt' });
+});
+
+test('a desktop-dropped WAV or MP4 keeps its bytes, so a model that lists the type gets the media and a note to its copy', async () => {
+  const { useInputStore } = await import('./input-store');
+  const memory = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: (key: string) => memory.get(key) ?? null, setItem: (key: string, value: string) => { memory.set(key, value); }, removeItem: (key: string) => { memory.delete(key); } },
+  });
+  const { useConfigStore } = await import('@/stores/useConfigStore');
+  const { opencodeClient } = await import('@/lib/opencode/client');
+  const { attachedFilesForModel } = await import('./model-attachment-paths');
+  const model = { providerID: 'provider', modelID: 'selected' };
+  const originalMetadata = useConfigStore.getState().getModelMetadata;
+  const write = spyOn(opencodeClient, 'writeOpenCodeTempFiles').mockImplementation(async (_directory, files) => (
+    files.map(({ filename }) => ({ filename, path: `/tmp/opencode/openchamber/test/${filename}` }))
+  ));
+  try {
+    for (const [name, type, modality] of [['beeps.wav', 'audio/wav', 'audio'], ['clip.mp4', 'video/mp4', 'video']] as const) {
+      const store = useInputStore.getState();
+      store.clearAttachedFiles();
+      expect(await store.addAttachedFile(new File([new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0xff, 0xfe])], name, { type }))).toBe(true);
+      const [file] = useInputStore.getState().attachedFiles;
+      expect(file?.mimeType).toBe(type);
+      expect(file?.dataUrl.startsWith(`data:${type};base64,`)).toBe(true);
+      expect(file?.agentPath).toBe(`/Users/me/Documents/${name}`);
+
+      useConfigStore.setState({
+        getModelMetadata: () => ({ id: model.modelID, providerId: model.providerID, modalities: { input: ['text', modality] } }),
+      });
+      const [sent, note] = await attachedFilesForModel(model, [file!], '/repo', () => true);
+      expect(sent).toBe(file!);
+      expect(await note?.file.text()).toContain(`[${name}](/tmp/opencode/openchamber/test/${name})`);
+
+      useConfigStore.setState({
+        getModelMetadata: () => ({ id: model.modelID, providerId: model.providerID, modalities: { input: ['text'] } }),
+      });
+      const pathOnly = await attachedFilesForModel(model, [file!], '/repo', () => true);
+      expect(pathOnly).toHaveLength(1);
+      expect(pathOnly[0]?.mimeType).toBe('text/plain');
+    }
+  } finally {
+    write.mockRestore();
+    useConfigStore.setState({ getModelMetadata: originalMetadata });
+    Reflect.deleteProperty(globalThis, 'localStorage');
+  }
+});

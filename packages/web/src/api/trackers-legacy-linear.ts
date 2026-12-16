@@ -1,10 +1,4 @@
-/**
- * Linear through the legacy `/api/linear/*` routes, for a server that
- * predates `/api/tracker`. Such a server serves exactly Linear, in Linear's
- * own shapes; this maps them to the neutral tracker shapes the same way the
- * server's tracker adapter does (`server/lib/linear/tracker.js`). Keep
- * `BUILT_IN_LINEAR_TRACKER` identical to that module's descriptor.
- */
+
 import { z } from 'zod';
 import type {
   TrackerAPI,
@@ -38,9 +32,11 @@ export const BUILT_IN_LINEAR_TRACKER: TrackerDescriptor = {
     children: true,
     labels: true,
     priority: true,
-    filters: { people: true, priority: true },
+    fields: false,
+    filters: { people: true, priority: true, saved: false },
     projectMapping: true,
     sessionComments: true,
+    comments: false,
     hostAccess: true,
   },
   stateFilters: ['open', 'all', 'backlog', 'todo', 'in-progress', 'inReview', 'done', 'canceled', 'duplicate'],
@@ -50,7 +46,7 @@ export const BUILT_IN_LINEAR_TRACKER: TrackerDescriptor = {
 
 const PRIORITY_BY_VALUE: readonly TrackerPriority[] = ['none', 'urgent', 'high', 'medium', 'low'];
 
-// Neutral filter ids to Linear's list `status`; the rest are the same word.
+
 const LINEAR_STATUS_BY_STATE_FILTER = new Map([['in-progress', 'started'], ['done', 'completed']]);
 
 const text = z.string().trim().min(1);
@@ -65,7 +61,7 @@ const linearPersonSchema = z.object({ name: optionalText, displayName: optionalT
   .nullish()
   .catch(null)
   .transform((person): TrackerPerson | null => {
-    const name = person?.displayName || person?.name || null;
+    const name = person?.name || person?.displayName || null;
     const avatarUrl = person?.avatarUrl ?? null;
     return name || avatarUrl ? { name, avatarUrl } : null;
   });
@@ -162,7 +158,7 @@ const authStatusSchema = z.object({
 }).transform((status): TrackerAuthStatus => {
   if (!status.connected) return { connected: false };
   const accounts: TrackerAccount[] = [...status.workspaces];
-  // Servers from before multiple workspaces name only the organization.
+
   if (accounts.length === 0 && status.organization) {
     accounts.push({ id: status.organization.id, name: status.organization.name, user: status.user, current: true, authorizedAt: null });
   }
@@ -186,10 +182,10 @@ const legacyListQuery = (options: TrackerListOptions | undefined): string => {
   return query ? `?${query}` : '';
 };
 
-/** Every tracker call but `providers`, through the legacy Linear routes. */
+
 export const createLegacyLinearTrackerAPI = (fetch: TrackerFetch): Omit<TrackerAPI, 'providers'> => {
   const call = async <T>(provider: TrackerProviderId, path: string, request: TrackerRequest, schema: z.ZodType<T>, failure: string): Promise<T> => {
-    // An older server serves no other tracker.
+
     if (provider !== BUILT_IN_LINEAR_TRACKER.id) throw new Error(`Unknown tracker: ${provider}`);
     return requestJson(fetch, `/api/linear${path}`, request, schema, failure);
   };
@@ -220,7 +216,8 @@ export const createLegacyLinearTrackerAPI = (fetch: TrackerFetch): Omit<TrackerA
       'Failed to start Linear auth',
     ),
 
-    // An older server serves no extension tracker, so neither of its ways in exists there.
+
+    authCancel: async () => undefined,
     authConnectToken: async () => ({ ok: false, code: 'UNSUPPORTED', message: null }),
     authSaveOAuthClient: async () => ({ ok: false, code: 'UNSUPPORTED', message: null }),
 
@@ -245,6 +242,10 @@ export const createLegacyLinearTrackerAPI = (fetch: TrackerFetch): Omit<TrackerA
       await call(provider, '/read-cache/refresh?scope=lists', { method: 'POST' }, z.unknown(), 'Failed to refresh Linear lists');
     },
 
+    refreshItemReads: async (provider, identifier) => {
+      await call(provider, `/read-cache/refresh?${new URLSearchParams({ scope: 'item', identifier }).toString()}`, { method: 'POST' }, z.unknown(), 'Failed to refresh Linear issue');
+    },
+
     get: (provider, id) => call(provider, `/issues/get?${new URLSearchParams({ id }).toString()}`, GET, itemResult(provider), 'Failed to load Linear issue'),
 
     states: (provider, containerId) => call(provider, `/issues/states?${new URLSearchParams({ teamId: containerId }).toString()}`, GET, disconnectedOr(z.object({
@@ -253,7 +254,13 @@ export const createLegacyLinearTrackerAPI = (fetch: TrackerFetch): Omit<TrackerA
         .transform(({ id, name, type, position }) => ({ id, name, category: linearStateCategory(type), position }))),
     })), 'Failed to load Linear workflow states'),
 
+    savedFilters: async () => ({ connected: true, filters: [] }),
+
     updateState: (provider, input) => call(provider, '/issues/update', { method: 'POST', body: JSON.stringify({ id: input.id, stateId: input.stateId }) }, itemResult(provider), 'Failed to update Linear issue'),
+
+    commentCreate: async () => {
+      throw new Error('Commenting on tracker items is not available on this server');
+    },
 
     mappingGet: (provider) => call(provider, '/mapping', GET, mappingResult, 'Failed to load Linear mapping'),
 

@@ -29,7 +29,7 @@ const createdWorktree = {
 };
 let createdWorktreeResult: GitWorktreeCreateResult = createdWorktree;
 const bootstrapWatcherCalls: string[] = [];
-const bootstrapWatcherOptions: Array<{ onReady?: () => void }> = [];
+const bootstrapWatcherOptions: Array<{ onReady?: () => void; onFailed?: () => void }> = [];
 const warningToasts: string[] = [];
 const infoToasts: string[] = [];
 const removeCalls: Array<{ directory: string; payload: RemoveGitWorktreePayload }> = [];
@@ -47,7 +47,9 @@ const attachmentState = {
   attachments: new Map<string, { worktreeStatus: 'pending' | 'ready'; worktreeRoot: string }>(),
 };
 
+let createCommand = '';
 mock.module('@/lib/openchamberConfig', () => ({
+  getWorktreeCreateCommand: async () => createCommand,
   substituteCommandVariables: (command: string) => command,
 }));
 
@@ -78,7 +80,7 @@ mock.module('@/lib/worktrees/worktreeBootstrap', () => ({
   getWorktreeBootstrapState: (directory: string) => (failedBootstraps.has(directory) ? { status: 'failed', phase: 'directory-created', error: null, updatedAt: 1 } : null),
   markWorktreeBootstrapPending: mock(),
   setWorktreeBootstrapState: mock(),
-  startWorktreeBootstrapWatcher: (directory: string, options?: { onReady?: () => void }) => {
+  startWorktreeBootstrapWatcher: (directory: string, options?: { onReady?: () => void; onFailed?: () => void }) => {
     bootstrapWatcherCalls.push(directory);
     bootstrapWatcherOptions.push(options ?? {});
   },
@@ -165,7 +167,7 @@ const {
   validateWorktreeCreate,
   worktreeMapsEqual,
 } = await import('./worktreeManager');
-const { isWorktreeRemoving } = await import('./worktreeRemovalState');
+const { clearWorktreeRemoval, isWorktreeRemoving, markWorktreeRemoving } = await import('./worktreeRemovalState');
 
 const waitForListCallCount = async (count: number): Promise<void> => {
   for (let attempt = 0; attempt < 10; attempt += 1) {
@@ -538,6 +540,27 @@ describe('worktreeManager list invalidation', () => {
     expect(attachmentState.attachments.get('session-1')?.worktreeStatus).toBe('ready');
   });
 
+  test('marks the session worktree invalid when its creation fails', async () => {
+    const metadata = await createWorktree({ id: 'project-1', path: '/repo' }, {
+      preferredName: 'feature',
+      mode: 'new',
+      branchName: 'feature',
+      worktreeName: 'feature',
+      returnAfterDirectoryCreated: true,
+    });
+    sessionState.worktreeMetadata.set('session-1', metadata);
+    attachmentState.attachments.set('session-1', {
+      worktreeRoot: metadata.path,
+      worktreeStatus: 'pending',
+    });
+
+    bootstrapWatcherOptions[0]?.onFailed?.();
+
+    expect(sessionState.worktreeMetadata.get('session-1')?.worktreeStatus).toBe('invalid');
+    expect(attachmentState.attachments.get('session-1')?.worktreeStatus).toBe('invalid');
+    expect(getLatestWorktreeMetadata(metadata).worktreeStatus).toBe('invalid');
+  });
+
   test('resolves ready metadata when bootstrap settles before the session is attached', async () => {
     const metadata = await createWorktree({ id: 'project-1', path: '/repo' }, {
       preferredName: 'feature',
@@ -633,6 +656,44 @@ describe('worktreeManager list invalidation', () => {
         removeImplementation = undefined;
       }
     });
+
+    test('a host switch while the teardown commands load sends no removal to the new host', async () => {
+      const removal = removeProjectWorktree({ id: 'path:/repo', path: '/repo' }, target, { discardChanges: true });
+      switchRuntimeEndpoint({ apiBaseUrl: 'http://removal-b.test', runtimeKey: 'removal-b' });
+
+      await expect(removal).rejects.toThrow('The server changed before the worktree was removed');
+      expect(removeCalls).toEqual([]);
+      expect(sessionState.availableWorktrees).toEqual([target]);
+    });
+
+    for (const late of ['succeeds', 'fails'] as const) {
+      test(`a removal that ${late} after a host switch keeps the new host's row and pending removal at the same path`, async () => {
+        let answerGit: () => void = () => undefined;
+        let gitAsked: () => void = () => undefined;
+        const asked = new Promise<void>((resolve) => { gitAsked = resolve; });
+        removeImplementation = () => {
+          gitAsked();
+          return new Promise((resolve, reject) => {
+            answerGit = () => (late === 'succeeds' ? resolve({ success: true }) : reject(new Error('folder in use')));
+          });
+        };
+        try {
+          const removal = removeProjectWorktree({ id: 'path:/repo', path: '/repo' }, target);
+          await asked;
+          switchRuntimeEndpoint({ apiBaseUrl: `http://removal-${late}.test`, runtimeKey: `removal-${late}` });
+          markWorktreeRemoving(target.path);
+          answerGit();
+
+          if (late === 'succeeds') expect(await removal).toBe(false);
+          else await expect(removal).rejects.toThrow('folder in use');
+          expect(sessionState.availableWorktrees).toEqual([target]);
+          expect(isWorktreeRemoving(target.path)).toBe(true);
+        } finally {
+          removeImplementation = undefined;
+          clearWorktreeRemoval(target.path);
+        }
+      });
+    }
 
     test('the teardown commands go to the server as one chain that stops at the first failure', async () => {
       teardownCommands = ['docker compose down', ' rm -f .pid '];
@@ -968,6 +1029,23 @@ describe('worktreeManager fork remote payload wiring', () => {
     });
     expect(createPayloads).toHaveLength(1);
     expect(createPayloads[0]).toEqual({ ...args, returnAfterDirectoryCreated: true });
+  });
+
+  test('sends the project create command with every creation', async () => {
+    createCommand = 'git parhel add "$WORKTREE_PATH" "$WORKTREE_BRANCH"';
+    try {
+      await createWorktree({ id: 'project-1', path: '/repo' }, {
+        mode: 'new',
+        branchName: 'feature',
+        worktreeName: 'feature',
+        returnAfterDirectoryCreated: true,
+      });
+    } finally {
+      createCommand = '';
+    }
+
+    expect(createPayloads).toHaveLength(1);
+    expect(createPayloads[0]).toMatchObject({ createCommand: 'git parhel add "$WORKTREE_PATH" "$WORKTREE_BRANCH"' });
   });
 });
 

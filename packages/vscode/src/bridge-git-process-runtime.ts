@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { PATHSPEC_MODE_ENV_NAMES } from '../../web/server/lib/git/directory-entry.js';
 import { spawnOwnedProcess } from './owned-process';
 
 const execFileAsync = promisify(execFile);
@@ -63,8 +64,14 @@ const resolveSshAuthSock = async (): Promise<string | undefined> => {
   return undefined;
 };
 
-const buildGitEnv = async (): Promise<NodeJS.ProcessEnv> => {
+export const baseGitEnv = (): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+  for (const name of Object.keys(env)) if (PATHSPEC_MODE_ENV_NAMES.has(name.toUpperCase())) delete env[name];
+  return env;
+};
+
+const buildGitEnv = async (): Promise<NodeJS.ProcessEnv> => {
+  const env = baseGitEnv();
   if (!env.SSH_AUTH_SOCK || !env.SSH_AUTH_SOCK.trim()) {
     const resolved = await resolveSshAuthSock();
     if (resolved) {
@@ -85,6 +92,15 @@ export const stopGitProcesses = (): Promise<void> => {
     }
   })();
   return shutdown;
+};
+
+export const startInteractiveGit = async (binary: string, args: string[], cwd: string) => {
+  const env = await buildGitEnv();
+  if (shutdown) throw new Error('Git runtime is shutting down');
+  const process = spawnOwnedProcess(binary, args, { cwd, env, stdinLeaseGraceMs: 1000 });
+  activeProcesses.add(process);
+  void process.closed.then(() => activeProcesses.delete(process));
+  return process.child;
 };
 
 export const execGit = async (

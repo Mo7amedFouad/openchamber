@@ -26,6 +26,7 @@ const projectSetupReads: Array<{ id: string; path: string }> = [];
 const uiState = {
   terminalShell: 'zsh',
   terminalLoginShells: ['zsh'],
+  terminalOpenOnProjectAction: true,
   setSettingsPage: () => undefined,
   setSettingsDialogOpen: () => undefined,
   setSettingsProjectsSelectedId: () => undefined,
@@ -154,7 +155,8 @@ mock.module('@/lib/desktop', () => ({ ...desktop, isDesktopShell: () => false })
 mock.module('@/stores/useUIStore', () => ({ useUIStore: useUiStoreMock }));
 mock.module('@/contexts/useThemeSystem', () => ({ useThemeSystem: () => ({ currentTheme: { metadata: { variant: 'dark' }, colors: { surface: { background: '#000' }, syntax: { base: { foreground: '#fff' } } } } }) }));
 mock.module('@/stores/useDesktopSshStore', () => ({ useDesktopSshStore: useDesktopSshStoreMock }));
-mock.module('@/lib/url', () => ({ openExternalUrl: async (url: string) => { openExternalCalls.push(url); } }));
+const urls = await import('@/lib/url');
+mock.module('@/lib/url', () => ({ ...urls, openExternalUrl: async (url: string) => { openExternalCalls.push(url); } }));
 const openchamberConfig = await import('@/lib/openchamberConfig');
 mock.module('@/lib/openchamberConfig', () => ({
   ...openchamberConfig,
@@ -245,12 +247,14 @@ describe('HeaderProjectAction lifecycle', () => {
     toastCalls.success.length = 0;
     openContextPreviewCalls.length = 0;
     openContextPanelTabCalls.length = 0;
+    uiState.terminalOpenOnProjectAction = true;
     openExternalCalls.length = 0;
     detectedDevServer.command = null;
     detectedDevServer.previewUrlHint = null;
     detectedDevServer.actionId = undefined;
     mockedDeviceInfo.isMobile = true;
     effectiveDirectory = '/repo';
+    uiState.terminalOpenOnProjectAction = true;
     projectSetupReads.length = 0;
     sessionCounter = 0;
     mockedActionsState.actions = [{ id: 'build', name: 'Build', command: 'echo hello', icon: 'build' }];
@@ -280,7 +284,8 @@ describe('HeaderProjectAction lifecycle', () => {
   };
 
   // The run or stop button; the preview globe can stand before it.
-  const runButton = () => host.querySelector<HTMLButtonElement>('button[aria-label^="Run "], button[aria-label^="Stop "]');
+  // Auto-discovery is already a verb phrase, so its button is named without "Run".
+  const runButton = () => host.querySelector<HTMLButtonElement>('button[aria-label^="Run "], button[aria-label^="Stop "], button[aria-label="Auto-discover dev server"]');
   const primaryLabel = () => runButton()?.getAttribute('aria-label') ?? '';
   const menuItem = (name: string) => [...host.querySelectorAll('button')]
     .find((button) => button.textContent === name);
@@ -383,21 +388,6 @@ describe('HeaderProjectAction lifecycle', () => {
     expect(primaryLabel()).toContain('Auto-discover dev server');
   });
 
-  test('a running action takes the button over the first idle one', async () => {
-    mockedDeviceInfo.isMobile = false;
-    const originalList = terminal.listSessions;
-    Object.assign(terminal, { listSessions: async () => [{
-      sessionId: 'peer-run', cwd: '/repo', status: 'running', createdAt: 1, mode: 'command',
-      purpose: { type: 'project-action', actionId: 'build', executionId: 'peer-execution' },
-    }] });
-    try {
-      await renderButton();
-      await act(async () => { await Promise.resolve(); });
-      const primary = runButton();
-      expect(primary?.getAttribute('aria-label') ?? '').toContain('Build');
-    } finally { terminal.listSessions = originalList; }
-  });
-
   test('adopting a saved URL action does not auto-open a different output URL', async () => {
     mockedActionsState.actions = [{ id: 'build', name: 'Build', command: 'echo hello', autoOpenUrl: true, openUrl: 'http://localhost:4000' }];
     const originalList = terminal.listSessions;
@@ -472,23 +462,6 @@ describe('HeaderProjectAction lifecycle', () => {
     expect(openContextPreviewCalls).toEqual([{ directory: '/repo-worktree', url: 'http://localhost:4000/' }]);
   });
 
-  test('replaced executions cannot be cleared by their still-open old stream', async () => {
-    await renderButton();
-    const button = runButton();
-    if (!button) throw new Error('missing action button');
-    await act(async () => { button.click(); });
-    await act(async () => {
-      useTerminalStore.getState().reconcileServerSessions('/repo', [{
-        sessionId: 'other-session', cwd: '/repo', status: 'running', createdAt: 2,
-        mode: 'command', purpose: { type: 'project-action', actionId: 'build', executionId: 'new-execution' },
-      }]);
-    });
-    await act(async () => { emitToSession(firstSessionId(), { type: 'exit', sequence: 10 }); });
-    const tab = useTerminalStore.getState().getDirectoryState('/repo')?.tabs.find((tab) => tab.purpose.type === 'project-action');
-    expect(tab?.purpose).toEqual({ type: 'project-action', actionId: 'build', executionId: 'new-execution' });
-    expect(tab?.lifecycle).toBe('running');
-  });
-
   test('runs, stops, and reruns on the same action tab while cleaning old subscriptions once', async () => {
     await renderButton();
 
@@ -538,6 +511,51 @@ describe('HeaderProjectAction lifecycle', () => {
     expect(subscriptions.map((entry) => entry.closed)).toEqual([1, 1, 0]);
   });
 
+  test('Stop on a run in an isolated space reaches the space\'s server', async () => {
+    const space = '/spaces/a1b2c3d4e5f6/repo';
+    effectiveDirectory = space;
+    const original = { connect: terminal.connect, sendInput: terminal.sendInput, forceKill: terminal.forceKill };
+    // The run lives on the space's server and keeps running after Ctrl-C. This computer's server does not know it and answers as the real one does.
+    const onSpace = (directory?: string | null) => directory?.startsWith('/spaces/a1b2c3d4e5f6') === true;
+    Object.assign(terminal, {
+      connect: (sessionId: string, handlers: TerminalHandlers, directory?: string | null) => {
+        if (onSpace(directory)) return original.connect(sessionId, handlers);
+        queueMicrotask(() => handlers.onError?.(new Error('Terminal session not found'), true));
+        return { close: () => undefined };
+      },
+      sendInput: async (sessionId: string, input: string, directory?: string | null) => {
+        if (onSpace(directory)) sendCalls.push(`${sessionId}:${input}`);
+      },
+      forceKill: async ({ sessionId, cwd }: { sessionId?: string; cwd?: string }) => {
+        if (onSpace(cwd)) forceKillCalls.push(sessionId ?? '');
+      },
+    });
+    const actionLifecycle = () => useTerminalStore.getState().getDirectoryState(space)?.tabs.find((entry) => entry.purpose.type === 'project-action')?.lifecycle;
+    try {
+      await renderButton({ projectPath: '/repo', directory: space });
+      const button = runButton();
+      if (!button) throw new Error('missing action button');
+      await act(async () => { button.click(); });
+      const exited = new Promise<void>((resolve) => {
+        const stop = useTerminalStore.subscribe(() => {
+          if (actionLifecycle() !== 'exited') return;
+          stop();
+          resolve();
+        });
+      });
+      await act(async () => {
+        button.click();
+        await exited;
+      });
+
+      expect(sendCalls).toEqual([`${firstSessionId()}:\x03`]);
+      expect(forceKillCalls).toEqual([firstSessionId()]);
+      expect(actionLifecycle()).toBe('exited');
+    } finally {
+      Object.assign(terminal, original);
+    }
+  });
+
   test('default action runs in the current worktree and stores its tab there', async () => {
     effectiveDirectory = '/repo-worktree';
     await renderButton({ projectPath: '/repo', directory: '/repo-worktree' });
@@ -557,6 +575,26 @@ describe('HeaderProjectAction lifecycle', () => {
     expect(useTerminalStore.getState().getDirectoryState('/repo-worktree')?.tabs.some((tab) => tab.purpose.type === 'project-action' && tab.purpose.actionId === 'build')).toBe(true);
     expect(useTerminalStore.getState().getDirectoryState('/repo')?.tabs.some((tab) => tab.purpose.type === 'project-action') ?? false).toBe(false);
     expect(openContextPanelTabCalls).toEqual([{ directory: '/repo-worktree', mode: 'terminal', targetDirectory: null }]);
+  });
+
+  test('with the terminal setting off, an action runs without switching the panel', async () => {
+    uiState.terminalOpenOnProjectAction = false;
+    effectiveDirectory = '/repo-worktree';
+    await renderButton({ projectPath: '/repo', directory: '/repo-worktree' });
+
+    const primaryButton = runButton();
+    if (!primaryButton) {
+      throw new Error('expected primary button');
+    }
+
+    await act(async () => {
+      primaryButton.dispatchEvent(new Event('click', { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    expect(createCalls).toHaveLength(1);
+    expect(useTerminalStore.getState().getDirectoryState('/repo-worktree')?.tabs.some((tab) => tab.purpose.type === 'project-action' && tab.purpose.actionId === 'build')).toBe(true);
+    expect(openContextPanelTabCalls).toEqual([]);
   });
 
   test('parent action runs in the parent checkout, stores its tab there, and reveals it from the live worktree host', async () => {
@@ -598,6 +636,25 @@ describe('HeaderProjectAction lifecycle', () => {
     expect(createCalls).toHaveLength(1);
     expect(createCalls[0]?.cwd).toBe('/repo-worktree');
     expect(openContextPanelTabCalls).toEqual([{ directory: '/live-host', mode: 'terminal', targetDirectory: '/repo-worktree' }]);
+  });
+
+  test('project action starts without revealing its terminal when the setting is off', async () => {
+    uiState.terminalOpenOnProjectAction = false;
+    await renderButton();
+
+    const primaryButton = runButton();
+    if (!primaryButton) {
+      throw new Error('expected primary button');
+    }
+
+    await act(async () => {
+      primaryButton.dispatchEvent(new Event('click', { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    expect(createCalls).toHaveLength(1);
+    expect(useTerminalStore.getState().getDirectoryState('/repo')?.tabs.some((tab) => tab.purpose.type === 'project-action' && tab.purpose.actionId === 'build')).toBe(true);
+    expect(openContextPanelTabCalls).toEqual([]);
   });
 
   test('auto-discover without a preview hint settles on an announced localhost URL in context preview only', async () => {

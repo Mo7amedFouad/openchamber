@@ -20,10 +20,13 @@ type Props = {
   onMoveToFolder: (folderId: string) => void;
   onCreateFolderAndMove: () => void;
   onRemoveFromFolder: () => void;
-  /** Something selected files in the project's folders: a worktree's sessions do not. */
   canFileSelection: boolean;
   canRemoveFromFolder: boolean;
   onRestore: () => void;
+  showMarkDone: boolean;
+  canMarkDone: boolean;
+  unavailable?: string | null;
+  onMarkDone: () => void;
   onArchive: () => void;
   onDelete: () => void;
   onDone: () => void;
@@ -40,12 +43,16 @@ export const BulkActionBar: React.FC<Props> = ({
   canFileSelection,
   canRemoveFromFolder,
   onRestore,
+  showMarkDone,
+  canMarkDone,
+  unavailable,
+  onMarkDone,
   onArchive,
   onDelete,
   onDone,
 }) => {
   const { t } = useI18n();
-  const hasSelection = selectedCount > 0;
+  const hasSelection = selectedCount > 0 && !unavailable;
   const canMoveToFolder = hasSelection && Boolean(scopeKey) && !archivedBucket && canFileSelection;
   const iconButtonClass = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40';
   const destructiveIconButtonClass = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/50 disabled:pointer-events-none disabled:opacity-40';
@@ -54,6 +61,7 @@ export const BulkActionBar: React.FC<Props> = ({
     <div className="flex shrink-0 items-center gap-1 border-b border-border px-2.5 py-1.5">
       <span className="typography-ui-label text-muted-foreground whitespace-nowrap">
         {t('sessions.sidebar.bulkActions.selectedCount', { count: selectedCount })}
+        {unavailable && <span className="ms-1 whitespace-normal">{unavailable}</span>}
       </span>
 
       <div className="ms-auto flex items-center gap-0.5">
@@ -117,6 +125,23 @@ export const BulkActionBar: React.FC<Props> = ({
               </button>
             </TooltipTrigger>
             <TooltipContent side="bottom" sideOffset={4}><p>{t('sessions.sidebar.bulkActions.restore')}</p></TooltipContent>
+          </Tooltip>
+        ) : null}
+
+        {showMarkDone ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={onMarkDone}
+                disabled={!canMarkDone}
+                className={iconButtonClass}
+                aria-label={t('sessions.sidebar.session.work.markDone')}
+              >
+                <Icon name="check" className="h-4 w-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" sideOffset={4}><p>{t('sessions.sidebar.session.work.markDone')}</p></TooltipContent>
           </Tooltip>
         ) : null}
 

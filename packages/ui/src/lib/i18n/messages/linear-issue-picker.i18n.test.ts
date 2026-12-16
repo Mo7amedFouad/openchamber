@@ -1,12 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
 
-const locales = ['en', 'de', 'fr', 'nl', 'es', 'ja', 'pt-BR', 'uk', 'ko', 'pl', 'zh-CN', 'zh-TW', 'tr'] as const;
+const locales = ['en', 'de', 'fr', 'nl', 'es', 'ja', 'pt-BR', 'uk', 'ko', 'pl', 'zh-CN', 'zh-TW', 'tr', 'it', 'gl'] as const;
 
 const requiredKeys = [
   'chat.chatInput.actions.linkTrackerItem',
-  'chat.chatInput.linked.trackerItem.openInBrowserAria',
-  'chat.chatInput.linked.trackerItem.removeAria',
   'chat.workStatus.linkedIssues.openTrackerItem',
   'session.newWorktree.actions.startFromTrackerItem',
 ] as const;

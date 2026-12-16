@@ -9,37 +9,31 @@ import type {
 
 const FILE_CONTENT_SEARCH_LIMIT = 200;
 
-/** Identifies one result row; a file matching on several lines has several. */
 export const fileContentMatchKey = (match: FileContentSearchMatch): string => `${match.path}:${match.line}:${match.column}`;
 
 export type FileContentSearchState =
   | { status: 'idle' }
   | { status: 'searching' }
-  | { status: 'results'; matches: FileContentSearchMatch[]; stopped: FileContentSearchStop | null }
+  | { status: 'results'; directory: string; matches: FileContentSearchMatch[]; stopped: FileContentSearchStop | null }
   | { status: 'invalid-pattern'; message: string }
   | { status: 'unavailable' }
   | { status: 'failed'; message: string };
 
 type Options = {
-  /** The runtime's find-in-files, or undefined where the runtime has none. */
   searchContents: ((payload: FileContentSearchQuery) => Promise<FileContentSearchOutcome>) | undefined;
   directory: string;
-  /** Already debounced by the caller; every change here starts a request. */
   query: string;
   regex: boolean;
   includeHidden: boolean;
   respectGitignore: boolean;
-  /** False while the surface is hidden or in another search mode: no requests, idle state. */
   active: boolean;
 };
 
 const IDLE: FileContentSearchState = { status: 'idle' };
+const SEARCHING: FileContentSearchState = { status: 'searching' };
 
-/**
- * Runs find-in-files for the query and reports where it stands. A change of
- * query or options aborts the request in flight, which also ends the server's
- * ripgrep process, and a late answer from an aborted request never lands.
- */
+type Answer = { directory: string; state: FileContentSearchState };
+
 export const useFileContentSearch = ({
   searchContents,
   directory,
@@ -49,17 +43,18 @@ export const useFileContentSearch = ({
   respectGitignore,
   active,
 }: Options): FileContentSearchState => {
-  const [state, setState] = React.useState<FileContentSearchState>(IDLE);
+  const [answer, setAnswer] = React.useState<Answer>({ directory, state: IDLE });
+  const searching = active && Boolean(searchContents) && Boolean(directory) && Boolean(query.trim());
 
   React.useEffect(() => {
-    if (!active || !searchContents || !directory || !query.trim()) {
-      setState(IDLE);
+    if (!searching || !searchContents) {
+      setAnswer({ directory, state: IDLE });
       return;
     }
 
     const abort = new AbortController();
     let cancelled = false;
-    setState({ status: 'searching' });
+    setAnswer({ directory, state: SEARCHING });
 
     searchContents({
       directory,
@@ -72,20 +67,25 @@ export const useFileContentSearch = ({
     })
       .then((outcome) => {
         if (cancelled) return;
-        setState(outcome.status === 'ok'
-          ? { status: 'results', matches: outcome.matches, stopped: outcome.stopped }
-          : outcome);
+        setAnswer({
+          directory,
+          state: outcome.status === 'ok'
+            ? { status: 'results', directory, matches: outcome.matches, stopped: outcome.stopped }
+            : outcome,
+        });
       })
       .catch((error) => {
         if (cancelled) return;
-        setState({ status: 'failed', message: error instanceof Error ? error.message : String(error) });
+        setAnswer({ directory, state: { status: 'failed', message: error instanceof Error ? error.message : String(error) } });
       });
 
     return () => {
       cancelled = true;
       abort.abort();
     };
-  }, [active, directory, includeHidden, query, regex, respectGitignore, searchContents]);
+  }, [directory, includeHidden, query, regex, respectGitignore, searchContents, searching]);
 
-  return state;
+  const answerFromAnotherDirectory = answer.directory !== directory;
+  if (answerFromAnotherDirectory) return searching ? SEARCHING : IDLE;
+  return answer.state;
 };

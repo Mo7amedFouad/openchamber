@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createContributorProvenanceStore, isContributorForkGitDirectory } from './contributor-provenance-storage.js';
+import { overlapStoreReads, startStorageFixturePair } from '../source-control/storage-read-hold.test-support.js';
 import { gitStorageProcess } from './storage-process.test-support.js';
 
 const roots = [];
@@ -67,6 +68,11 @@ describe('contributor provenance storage', () => {
     expect((await fs.stat(filePath)).mode & 0o777).toBe(0o600);
     await expect(store.compareAndSwap('/checkout', 0, provenance))
       .rejects.toMatchObject({ code: 'CONTRIBUTOR_PROVENANCE_CONFLICT', status: 409 });
+    const coercedSha = { ...provenance, sourceSha: [provenance.sourceSha] };
+    await expect(store.compareAndSwap('/checkout', 1, coercedSha))
+      .resolves.toMatchObject({ revision: 2, provenance: coercedSha });
+    await expect(store.read('/checkout')).resolves.toMatchObject({ provenance: coercedSha });
+    await expect(store.readMany(new Array(1))).rejects.toMatchObject({ code: 'ERR_INVALID_ARG_TYPE' });
   });
 
   it('finds a contributor fork by its git directory alone, and fails closed on a store it cannot read', async () => {
@@ -126,19 +132,19 @@ describe('contributor provenance storage', () => {
     const { root, filePath } = await setup();
     const worktrees = ['same', 'sibling-one', 'sibling-two'].map((name) => path.join(root, name));
     await Promise.all(worktrees.map((directory) => fs.mkdir(directory)));
-    const pair = await Promise.all([
+    const pair = await startStorageFixturePair(
       gitStorageProcess('provenance', filePath),
       gitStorageProcess('provenance', filePath),
-    ]);
+    );
     children.push(...pair);
-    const competing = await Promise.all(pair.map((child) => (
+    const competing = await overlapStoreReads(pair, () => pair.map((child) => (
       child.call('compareAndSwap', [worktrees[0], 0, provenance]).result
     )));
     expect(competing.filter((result) => result.ok)).toHaveLength(1);
     expect(competing.find((result) => !result.ok).error).toMatchObject({
       code: 'CONTRIBUTOR_PROVENANCE_CONFLICT', current: { revision: 1 },
     });
-    const siblings = await Promise.all([
+    const siblings = await overlapStoreReads(pair, () => [
       pair[0].call('compareAndSwap', [worktrees[1], 0, provenance]).result,
       pair[1].call('compareAndSwap', [worktrees[2], 0, provenance]).result,
     ]);

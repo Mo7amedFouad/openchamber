@@ -1,15 +1,18 @@
+import type { Message } from '@/lib/opencode/model';
+import { readPromptOrigin } from '@/lib/opencode/prompt-origin';
 import { readSessionNotice } from '@/lib/opencode/session-notices';
 import { isSkippedTimelineMessage } from '../timelineRoles';
+import { isLeadBoundary } from '@/lib/leadConversation';
+import { isUserReply } from './exchanges';
+import { getLiveFinalMessage } from './liveActivity';
 import type { ChatMessageEntry, TurnRecord } from './types';
 
-/** One row of the transcript list: a turn, or a message that belongs to no turn. */
 export type TimelineEntry =
     | {
         kind: 'ungrouped';
         key: string;
         message: ChatMessageEntry;
         nextMessage?: ChatMessageEntry;
-        /** The first row the transcript draws; it gets the session's top spacing. */
         isFirstRow?: boolean;
     }
     | {
@@ -18,26 +21,46 @@ export type TimelineEntry =
         turn: TurnRecord;
         isLastTurn: boolean;
         hasLaterAssistant?: boolean;
-        /** The first message of the row after this turn, for the last assistant message's footer. */
         nextEntryFirstMessage?: ChatMessageEntry;
+        carriesOn?: boolean;
+        footerMovesOn?: boolean;
     };
 
 type HistoryEntriesInput = {
     staticTurns: readonly TurnRecord[];
     lastTurnId: string | null;
     turnsWithLaterAssistant: ReadonlySet<string>;
-    /** Every displayed message, in order; read only when some are ungrouped. */
     messages: readonly ChatMessageEntry[];
     ungroupedMessageIds: ReadonlySet<string>;
     hasStreamingTurn: boolean;
-    /** First message of the live tail row, which follows the history. */
     trailingEntryFirstMessage: ChatMessageEntry | undefined;
+    trailingTurnAwaitsAnswer?: boolean;
+    trailingWakeReplier?: string;
+    sessionPromptsAreOwn?: boolean;
 };
 
-/**
- * The first message the transcript draws. Skipped roles render nothing, except
- * session notices, which render despite their role.
- */
+const replierOf = (info: Message | undefined): string | undefined => (
+    info?.role === 'assistant' ? [info.agent, info.providerID, info.modelID, info.variant?.trim() ?? ''].join('\u0000') : undefined
+);
+
+const opensByUser = (turn: TurnRecord, sessionPromptsAreOwn: boolean): boolean => {
+    const { info } = turn.userMessage;
+    if (info.role === 'user') return sessionPromptsAreOwn || readPromptOrigin(info) === undefined;
+    return info.role === 'compaction' || isUserReply(turn);
+};
+
+export const wakeReplierOf = (turn: TurnRecord, sessionPromptsAreOwn: boolean): string | undefined => {
+    if (opensByUser(turn, sessionPromptsAreOwn) || isLeadBoundary(turn.userMessage.info)) return undefined;
+    const last = turn.assistantMessages.at(-1)?.info;
+    const drawsFooter = getLiveFinalMessage(turn.assistantMessages) !== undefined || (last?.role === 'assistant' && last.error !== undefined);
+    return drawsFooter ? replierOf(turn.assistantMessages[0]?.info) : undefined;
+};
+
+const answeredBy = (turn: TurnRecord): string | undefined => {
+    const last = turn.assistantMessages.at(-1)?.info;
+    return last?.role === 'assistant' && last.finish === 'stop' ? replierOf(last) : undefined;
+};
+
 export const findFirstVisibleMessageId = (messages: readonly ChatMessageEntry[]): string | undefined => (
     messages.find((message) => !isSkippedTimelineMessage(message.info) || readSessionNotice(message.info))?.info.id
 );
@@ -77,7 +100,6 @@ const orderHistoryEntries = ({
             return;
         }
         if (!ungroupedMessageIds.has(message.info.id)) return;
-        // Without a live turn the trailing entry renders the last message.
         if (!hasStreamingTurn && index === messages.length - 1) return;
         ordered.push({
             kind: 'ungrouped',
@@ -90,12 +112,19 @@ const orderHistoryEntries = ({
     return ordered;
 };
 
+const endsBetweenSteps = (turn: TurnRecord): boolean => {
+    const last = turn.assistantMessages.at(-1)?.info;
+    return last?.role === 'assistant' && last.finish === 'tool-calls';
+};
+
 const isSameEntry = (previous: TimelineEntry, next: TimelineEntry): boolean => {
     if (previous.kind === 'turn' && next.kind === 'turn') {
         return previous.turn === next.turn
             && previous.isLastTurn === next.isLastTurn
             && previous.hasLaterAssistant === next.hasLaterAssistant
-            && previous.nextEntryFirstMessage === next.nextEntryFirstMessage;
+            && previous.nextEntryFirstMessage === next.nextEntryFirstMessage
+            && previous.carriesOn === next.carriesOn
+            && previous.footerMovesOn === next.footerMovesOn;
     }
     if (previous.kind === 'ungrouped' && next.kind === 'ungrouped') {
         return previous.message === next.message
@@ -105,14 +134,6 @@ const isSameEntry = (previous: TimelineEntry, next: TimelineEntry): boolean => {
     return false;
 };
 
-/**
- * The transcript's history rows (everything before the live tail).
- *
- * Rows are memoized on the entry object, so an entry whose content did not
- * change keeps the object it had in `previous`: a new turn arriving or the
- * tail re-projecting re-renders the rows that changed, not every mounted one.
- * Returns `previous` itself when no row changed.
- */
 export const buildHistoryEntries = (
     input: HistoryEntriesInput,
     previous: TimelineEntry[],
@@ -127,7 +148,15 @@ export const buildHistoryEntries = (
         if (entry.kind === 'turn') {
             const following = ordered[index + 1];
             const nextEntryFirstMessage = following ? entryFirstMessage(following) : input.trailingEntryFirstMessage;
-            if (nextEntryFirstMessage) next = { ...entry, nextEntryFirstMessage };
+            const carriesOn = !following && input.trailingTurnAwaitsAnswer === true && nextEntryFirstMessage?.info.role === 'user' && endsBetweenSteps(entry.turn);
+            const nextReplier = following ? (following.kind === 'turn' ? wakeReplierOf(following.turn, input.sessionPromptsAreOwn === true) : undefined) : input.trailingWakeReplier;
+            const footerMovesOn = nextReplier !== undefined && nextReplier === answeredBy(entry.turn);
+            if (nextEntryFirstMessage) {
+                const withNext: Extract<TimelineEntry, { kind: 'turn' }> = { ...entry, nextEntryFirstMessage };
+                if (carriesOn) withNext.carriesOn = true;
+                if (footerMovesOn) withNext.footerMovesOn = true;
+                next = withNext;
+            }
         }
         const reusable = previousByKey.get(next.key);
         if (reusable && isSameEntry(reusable, next)) next = reusable;

@@ -2,16 +2,15 @@ import React from 'react';
 import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { resolveModelRefs } from '@/lib/modelRefs';
+import type { ModelRef } from '@/lib/settings/parsers';
 
-// `directory` resolves favorites and recents against that directory's catalog
-// (a settings page editing another project), not the active one.
-export const useModelLists = (directory?: string) => {
+export const useModelLists = (directory?: string | null, targetHidden?: readonly ModelRef[]) => {
   const providers = useConfigStore((state) => (directory === undefined
     ? state.providers
     : selectProvidersForDirectory(state, directory)));
   const favoriteModels = useUIStore((state) => state.favoriteModels);
   const recentModels = useUIStore((state) => state.recentModels);
-  const hiddenModels = useUIStore((state) => state.hiddenModels);
+  const hiddenModels = useUIStore((state) => targetHidden ?? state.hiddenModels);
 
   const favoriteModelsList = React.useMemo(
     () => resolveModelRefs(favoriteModels, providers, hiddenModels),

@@ -1,5 +1,3 @@
-import fsPromises from 'fs/promises';
-
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -43,6 +41,19 @@ describe('notification template locales', () => {
     expect(normalizeNotificationLocale('ko-KR')).toBe('ko');
   });
 
+  it('covers every interface language', async () => {
+    const { LOCALES } = await import('../../../../ui/src/lib/i18n/runtime.ts');
+    expect([...locales].sort()).toEqual([...LOCALES].sort());
+  });
+
+  it('sends Galician defaults for both Galician tags', () => {
+    expect(normalizeNotificationLocale('gl')).toBe('gl');
+    expect(normalizeNotificationLocale('gl-ES')).toBe('gl');
+    expect(defaultNotificationTemplates('gl-ES').completion)
+      .toEqual({ title: '{agent_name} está preparado', message: '{model_name} completou a tarefa' });
+    expect(notificationTexts('gl-ES')).toBe(NOTIFICATION_TEXT_BY_LOCALE.gl);
+  });
+
   it('falls back to English for a tag it does not know', () => {
     expect(normalizeNotificationLocale('')).toBe('en');
     expect(normalizeNotificationLocale(undefined)).toBe('en');
@@ -70,22 +81,17 @@ describe('notification template locales', () => {
 });
 
 describe('notification defaults match the settings page', () => {
-  // The settings page renders these keys as the placeholder of an empty field,
-  // so the text the server sends has to be the same string. Read from disk:
-  // the server cannot import packages/ui, which is why the mirror exists.
+  // Compare the dictionaries the settings page uses with the server defaults.
   const readUiDefaults = async (locale) => {
-    const file = new URL(`../../../../ui/src/lib/i18n/messages/${locale}.settings.ts`, import.meta.url);
-    const source = await fsPromises.readFile(file, 'utf8');
-    const value = async (key) => {
-      const match = source.match(new RegExp(`['"]settings\\.notifications\\.page\\.template\\.defaults\\.${key}['"]:\\s*(['"])((?:\\\\.|(?!\\1).)*)\\1`));
-      if (!match) throw new Error(`${locale} has no ${key}`);
-      return match[2].replace(/\\(['"])/g, '$1');
-    };
+    const { settingsDict } = await import(`../../../../ui/src/lib/i18n/messages/${locale}.settings.ts`);
+    const value = (key) => settingsDict[`settings.notifications.page.template.defaults.${key}`];
     return {
-      completion: { title: await value('completion\\.title'), message: await value('completion\\.message') },
-      subtask: { title: await value('subtask\\.title'), message: await value('subtask\\.message') },
-      errorTitle: await value('error\\.title'),
-      questionTitle: await value('question\\.title'),
+      completion: { title: value('completion.title'), message: value('completion.message') },
+      subtask: { title: value('subtask.title'), message: value('subtask.message') },
+      errorTitle: value('error.title'),
+      questionTitle: value('question.title'),
+      workDoneLabel: settingsDict['settings.notifications.workDone.label'],
+      waitingOnYouLabel: settingsDict['settings.notifications.waitingOnYou.label'],
     };
   };
 
@@ -97,6 +103,8 @@ describe('notification defaults match the settings page', () => {
       expect(server.subtask, locale).toEqual(ui.subtask);
       expect(server.error, locale).toEqual({ title: ui.errorTitle, message: '{last_message}' });
       expect(server.question, locale).toEqual({ title: ui.questionTitle, message: '{last_message}' });
+      expect(server.workDone.title, locale).toBe(ui.workDoneLabel);
+      expect(server.waitingOnYou.title, locale).toBe(ui.waitingOnYouLabel);
     }
   });
 });

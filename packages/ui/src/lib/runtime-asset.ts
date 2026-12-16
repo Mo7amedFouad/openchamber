@@ -1,15 +1,22 @@
 import { isCapacitorApp } from './platform';
 import { getRuntimeExtraHeadersSync } from './runtime-auth';
+import { getRuntimeApiBaseUrl } from './runtime-switch';
 import { isRelayModeActive } from './relay/runtime-tunnel';
 
-/**
- * A URL the browser loads itself cannot reach these runtimes' assets: it cannot
- * attach custom headers on Capacitor and it never enters the relay tunnel.
- */
-export const runtimeAssetsNeedFetch = (): boolean =>
-  isRelayModeActive() || (isCapacitorApp() && Object.keys(getRuntimeExtraHeadersSync()).length > 0);
+const androidShellBlocksPlainHttpMedia = (): boolean =>
+  window.location.protocol === 'https:' && getRuntimeApiBaseUrl().startsWith('http:');
 
-/** Bounds retained bytes even when Content-Length is absent or inaccurate. */
+export const runtimeAssetsNeedFetch = (): boolean =>
+  isRelayModeActive()
+  || (isCapacitorApp() && (Object.keys(getRuntimeExtraHeadersSync()).length > 0 || androidShellBlocksPlainHttpMedia()));
+
+export class AssetTooLargeError extends Error {
+  constructor() {
+    super('Asset exceeds preview limit');
+    this.name = 'AssetTooLargeError';
+  }
+}
+
 export const readAssetBlob = async (response: Response, maxBytes: number, signal: AbortSignal): Promise<Blob> => {
   const reader = response.body?.getReader();
   if (!reader) return new Blob([], { type: response.headers.get('content-type') || '' });
@@ -18,14 +25,14 @@ export const readAssetBlob = async (response: Response, maxBytes: number, signal
   const abort = () => { void reader.cancel().catch(() => {}); };
   signal.addEventListener('abort', abort, { once: true });
   try {
-    if (Number(response.headers.get('content-length')) > maxBytes) throw new Error('Asset exceeds preview limit');
+    if (Number(response.headers.get('content-length')) > maxBytes) throw new AssetTooLargeError();
     while (true) {
       signal.throwIfAborted();
       const { done, value } = await reader.read();
       signal.throwIfAborted();
       if (done) break;
       size += value.byteLength;
-      if (size > maxBytes) throw new Error('Asset exceeds preview limit');
+      if (size > maxBytes) throw new AssetTooLargeError();
       chunks.push(new Uint8Array(value));
     }
     return new Blob(chunks, { type: response.headers.get('content-type') || '' });

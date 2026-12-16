@@ -1,15 +1,6 @@
-/**
- * Issues, discussions, pull requests and tracker tickets attached to the composer.
- *
- * A message may carry any number of them, from any source: repository issues,
- * discussions and change requests on any source-control provider, tracker work items
- * (Linear issues), and items extensions hand over through `attach`. Each
- * one becomes its own context part on send, in the order it was attached.
- * Attaching an item that is already on the composer replaces it in place,
- * so reopening the picker to toggle a PR's diff never duplicates the chip.
- */
 
-import type { JsonValue } from '@openchamber/sdk';
+import type { AttachIssueRequest, JsonValue } from '@openchamber/sdk';
+import { guestAttachContextText } from '@/lib/guests/attach-text';
 
 import type { SourceControlProvider } from '@/lib/api/types';
 
@@ -19,10 +10,25 @@ import type { ComposerContextReference } from './submit/buildOutgoingMessage';
 
 export type ComposerReferenceAuthor = { login: string; avatarUrl?: string };
 
+export const guestComposerReference = (issue: AttachIssueRequest, providerId = issue.providerId): ComposerReference => ({
+    kind: 'guest', providerId, id: issue.id, title: issue.title, url: issue.url, contextText: guestAttachContextText(issue),
+    thread: issue.kind === 'pull' ? 'pull' : 'issue', author: issue.author, head: issue.branches?.head,
+    base: issue.branches?.base, data: issue.data,
+});
+
 export type ComposerReference =
     | {
+        kind: 'shared-page';
+        shareKey: string;
+        receivedId: string | null;
+        host: string;
+        title: string | null;
+        opened: boolean;
+        contextText: string;
+        link?: string;
+    }
+    | {
         kind: 'repository-issue';
-        /** Absent on issues restored from messages written before GitLab: those are GitHub. */
         provider?: SourceControlProvider;
         number: number;
         title: string;
@@ -45,7 +51,7 @@ export type ComposerReference =
         number: number;
         title: string;
         url: string;
-        /** Empty when restored from a queued message: branches were not captured. */
+        sourceLinks?: string[];
         head: string;
         base: string;
         includeDiff: boolean;
@@ -58,6 +64,7 @@ export type ComposerReference =
         identifier: string;
         title: string;
         url: string;
+        instance?: string;
         contextText: string;
         author?: ComposerReferenceAuthor;
     }
@@ -72,11 +79,9 @@ export type ComposerReference =
         author?: string;
         head?: string;
         base?: string;
-        /** Opaque guest payload from `attach`; handed back on chip click, never shown. */
         data?: JsonValue;
     };
 
-/** One key per item, whichever way it reached the composer. */
 export const composerReferenceKey = (reference: ComposerReference): string => {
     switch (reference.kind) {
         case 'repository-issue':
@@ -84,13 +89,22 @@ export const composerReferenceKey = (reference: ComposerReference): string => {
         case 'change-request':
             return `repository:${reference.url.toLowerCase()}`;
         case 'tracker-item':
-            return `${reference.provider}:${reference.identifier.toUpperCase()}`;
+            return reference.instance
+                ? `${reference.provider}:${reference.instance.toLowerCase()}:${reference.identifier.toUpperCase()}`
+                : `${reference.provider}:${reference.identifier.toUpperCase()}`;
         case 'guest':
             return `guest:${reference.providerId}:${reference.id}`;
+        case 'shared-page':
+            return `shared-page:${reference.shareKey}`;
     }
 };
 
-/** Append new items; an item already attached is replaced where it stands. */
+export const withReferenceSourceLinks = (reference: ComposerReference, links: readonly string[]): ComposerReference => {
+    if (reference.kind !== 'change-request') return reference;
+    const sourceLinks = [...new Set([...(reference.sourceLinks ?? []), ...links])].filter((link) => link !== reference.url);
+    return sourceLinks.length > 0 ? { ...reference, sourceLinks } : reference;
+};
+
 export const withComposerReferences = (
     current: readonly ComposerReference[],
     added: readonly ComposerReference[],
@@ -102,7 +116,8 @@ export const withComposerReferences = (
         if (index === -1) {
             next.push(reference);
         } else {
-            next[index] = reference;
+            const previous = next[index];
+            next[index] = withReferenceSourceLinks(reference, previous.kind === 'change-request' ? previous.sourceLinks ?? [] : []);
         }
     }
     return next;
@@ -111,9 +126,10 @@ export const withComposerReferences = (
 export const withoutComposerReference = (current: readonly ComposerReference[], key: string): ComposerReference[] =>
     current.filter((entry) => composerReferenceKey(entry) !== key);
 
-/** The session snapshot a sent reference leaves behind (see `linkedIssues.ts`). */
-export const toLinkedIssue = (reference: ComposerReference, linkedAt: number): LinkedIssue => {
+export const toLinkedIssue = (reference: ComposerReference, linkedAt: number): LinkedIssue | null => {
     switch (reference.kind) {
+        case 'shared-page':
+            return null;
         case 'repository-issue':
         case 'change-request':
             return buildLinkedIssue({
@@ -130,6 +146,7 @@ export const toLinkedIssue = (reference: ComposerReference, linkedAt: number): L
             return buildLinkedTrackerItem({
                 provider: reference.provider,
                 identifier: reference.identifier,
+                instance: reference.instance,
                 title: reference.title,
                 url: reference.url,
                 author: reference.author,
@@ -151,9 +168,17 @@ export const toLinkedIssue = (reference: ComposerReference, linkedAt: number): L
     }
 };
 
-/** What the submission builder needs from a reference: text and identity, not chip details. */
 export const toContextReference = (reference: ComposerReference): ComposerContextReference => {
     switch (reference.kind) {
+        case 'shared-page':
+            return {
+                kind: 'shared-page',
+                receivedId: reference.receivedId,
+                host: reference.host,
+                title: reference.title ?? '',
+                opened: reference.opened,
+                contextText: reference.contextText,
+            };
         case 'repository-issue':
             return {
                 kind: 'repository-issue',
@@ -172,8 +197,8 @@ export const toContextReference = (reference: ComposerReference): ComposerContex
                 url: reference.url,
                 contextText: reference.contextText,
             };
-        case 'change-request':
-            return {
+        case 'change-request': {
+            const entry: Extract<ComposerContextReference, { kind: 'change-request' }> = {
                 kind: 'change-request',
                 provider: reference.provider,
                 number: reference.number,
@@ -181,8 +206,11 @@ export const toContextReference = (reference: ComposerReference): ComposerContex
                 url: reference.url,
                 context: reference.contextText,
             };
-        case 'tracker-item':
-            return {
+            if (reference.sourceLinks?.length) entry.sourceLinks = reference.sourceLinks;
+            return entry;
+        }
+        case 'tracker-item': {
+            const entry: Extract<ComposerContextReference, { kind: 'tracker-item' }> = {
                 kind: 'tracker-item',
                 provider: reference.provider,
                 identifier: reference.identifier,
@@ -190,6 +218,9 @@ export const toContextReference = (reference: ComposerReference): ComposerContex
                 url: reference.url,
                 contextText: reference.contextText,
             };
+            if (reference.instance) entry.instance = reference.instance;
+            return entry;
+        }
         case 'guest': {
             const entry: Extract<ComposerContextReference, { kind: 'guest' }> = {
                 kind: 'guest',

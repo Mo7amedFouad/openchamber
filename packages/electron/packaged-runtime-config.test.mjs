@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { RUNTIME_CONFIG_SCRIPT, RUNTIME_CONFIG_SCRIPT_PATHNAME, createRuntimeConfigGate, injectRuntimeConfig, isRuntimeConfigFrame } from './packaged-runtime-config.mjs';
+import { RUNTIME_CONFIG_SCRIPT, RUNTIME_CONFIG_SCRIPT_PATHNAME, createRuntimeConfigGate, injectRuntimeConfig, isRuntimeConfigFrame, windowCredentials } from './packaged-runtime-config.mjs';
 
 const HTML = '<html><head><script type="module" src="/assets/main.js"></script></head><body><div id="initial-loading"></div><script>late()</script></body></html>';
 
@@ -40,6 +40,20 @@ describe('runtime config script', () => {
     return window;
   };
 
+  it('keeps a tokenless window isolated from the main runtime', () => {
+    for (const clientToken of [null, '', undefined]) {
+      const config = { apiBaseUrl: 'https://other.example', clientToken };
+      const window = run({ __OPENCHAMBER_READ_RUNTIME_CONFIG__: () => ({ ...config, ...windowCredentials(config, VALUES) }) });
+      assert.equal(window.__OPENCHAMBER_CLIENT_TOKEN__, undefined);
+      assert.equal(window.__OPENCHAMBER_RUNTIME_HEADERS__, undefined);
+    }
+    assert.equal(windowCredentials({ clientToken: null }, VALUES).clientToken, '');
+    assert.equal(windowCredentials({ clientToken: '' }, VALUES).clientToken, '');
+    assert.equal(windowCredentials({ clientToken: undefined }, VALUES).clientToken, VALUES.clientToken);
+    assert.equal(windowCredentials({}, VALUES).clientToken, VALUES.clientToken);
+    assert.equal(windowCredentials({ apiBaseUrl: 'https://other.example', clientToken: 'other' }, VALUES).clientToken, 'other');
+  });
+
   it('sets what the bridge returns', () => {
     const window = run({ __OPENCHAMBER_READ_RUNTIME_CONFIG__: () => VALUES });
     assert.equal(window.__OPENCHAMBER_LOCAL_ORIGIN__, VALUES.localOrigin);
@@ -58,6 +72,17 @@ describe('runtime config script', () => {
     assert.equal(window.__OPENCHAMBER_API_BASE_URL__, 'http://other-host');
     assert.equal(window.__OPENCHAMBER_CLIENT_TOKEN__, 'other-value');
     assert.deepEqual(window.__OPENCHAMBER_RUNTIME_HEADERS__, { 'X-Other': 'other-value' });
+  });
+
+  it('sets the boot outcome before the application runs, so it never waits for the one injected at dom-ready', () => {
+    const outcome = { target: 'local', status: 'ok', localAvailable: true };
+    assert.deepEqual(run({ __OPENCHAMBER_READ_RUNTIME_CONFIG__: () => ({ ...VALUES, bootOutcome: outcome }) }).__OPENCHAMBER_DESKTOP_BOOT_OUTCOME__, outcome);
+    assert.equal(run({ __OPENCHAMBER_READ_RUNTIME_CONFIG__: () => ({ ...VALUES, bootOutcome: null }) }).__OPENCHAMBER_DESKTOP_BOOT_OUTCOME__, undefined);
+  });
+
+  it('tells the page whether its local server had started when the page loaded', () => {
+    assert.equal(run({ __OPENCHAMBER_READ_RUNTIME_CONFIG__: () => ({ ...VALUES, localServerStarted: true }) }).__OPENCHAMBER_LOCAL_SERVER_STARTED__, true);
+    assert.equal(run({ __OPENCHAMBER_READ_RUNTIME_CONFIG__: () => VALUES }).__OPENCHAMBER_LOCAL_SERVER_STARTED__, false);
   });
 
   it('leaves the token and headers unset when there are none', () => {

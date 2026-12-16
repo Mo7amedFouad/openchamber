@@ -1,11 +1,11 @@
-// Commit-message prompt assembly and parse/format helpers for the VS Code
-// extension host. Keep these templates aligned with
-// `packages/ui/src/lib/magicPrompts.ts` (`git.commit.generate.*`).
+import { normalizeWindowsDriveLetter } from './pathUtils';
 
 export const COMMIT_DIFF_FILE_LIMIT = 30;
 export const COMMIT_DIFF_TOTAL_CHAR_LIMIT = 120_000;
 export const COMMIT_STYLE_SAMPLE_COUNT = 10;
 const COMMIT_STYLE_SUBJECT_CHAR_LIMIT = 200;
+
+export const commitRepositoryDirectory = (repositoryFsPath: string): string => normalizeWindowsDriveLetter(repositoryFsPath);
 
 export type GitStatusFileLike = {
   path: string;
@@ -59,14 +59,13 @@ export const selectCommitFilePaths = (files: GitStatusFileLike[]): string[] => {
   const staged: string[] = [];
   const unstaged: string[] = [];
   for (const file of files) {
-    const filePath = file.path.trim();
-    if (!filePath) continue;
+    if (!file.path) continue;
     if (isMeaningfulStatus(file.index)) {
-      staged.push(filePath);
+      staged.push(file.path);
       continue;
     }
     if (file.working_dir.trim().length > 0 && file.working_dir.trim() !== '!') {
-      unstaged.push(filePath);
+      unstaged.push(file.path);
     }
   }
   const chosen = staged.length > 0 ? staged : unstaged;
@@ -99,11 +98,6 @@ const overrideOf = (overrides: Record<string, string>, id: string): string | und
   Object.prototype.hasOwnProperty.call(overrides, id) ? overrides[id] : undefined
 );
 
-/**
- * `overrides` are the effective Magic Prompt overrides by prompt id. A
- * present key is used as written, an empty string included, the same as the
- * client; only an absent key falls back to the built-in text.
- */
 export const buildCommitGenerationPrompt = (
   files: string[],
   recentCommits: string,

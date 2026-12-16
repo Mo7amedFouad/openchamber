@@ -2,11 +2,6 @@ import { create } from 'zustand';
 
 export type ChatSettingsTab = 'messages' | 'composer' | 'assistance';
 
-/**
- * The tab the Settings Chat page shows. It lives outside the page so a
- * Settings search result can open the tab that holds its target before the
- * page highlights it, and so leaving the page and coming back keeps the tab.
- */
 export const useChatSettingsTabStore = create<{
   tab: ChatSettingsTab;
   setTab: (tab: ChatSettingsTab) => void;
@@ -16,35 +11,41 @@ export const useChatSettingsTabStore = create<{
 }));
 
 const SEARCH_TARGET_TABS = new Map<string, ChatSettingsTab>([
-  ['chat.activity-default', 'messages'],
   ['chat.reasoning', 'messages'],
   ['chat.reasoning-traces', 'messages'],
   ['chat.tool-file-icons', 'messages'],
+  ['chat.keep-earlier-replies', 'messages'],
+  ['chat.keep-step-notes', 'messages'],
+  ['chat.expand-all-steps', 'messages'],
   ['chat.changed-files', 'messages'],
-  ['chat.streaming-auto-follow', 'messages'],
   ['chat.message-appearance', 'messages'],
-  ['chat.wide-layout', 'messages'],
+  ['chat.width', 'messages'],
   ['chat.prompt-navigator', 'messages'],
   ['chat.collapsible-user-messages', 'messages'],
   ['chat.sticky-user-header', 'messages'],
   ['chat.inline-assistant-actions', 'messages'],
-  ['chat.selection-approval-text', 'messages'],
+  ['chat.selection-quick-replies', 'composer'],
   ['chat.user-message-rendering', 'messages'],
   ['chat.mermaid-rendering', 'messages'],
   ['chat.diff-layout', 'messages'],
   ['chat.code-block-line-wrap', 'messages'],
   ['chat.table-cell-wrap', 'messages'],
   ['chat.copy-plain-text', 'messages'],
+  ['chat.image-export', 'messages'],
   ['chat.message-search', 'messages'],
   ['chat.message-search-enabled', 'messages'],
-  ['chat.message-search-reasoning', 'messages'],
   ['chat.composer', 'composer'],
   ['chat.enter-to-send', 'composer'],
+  ['chat.mobile-return-key-sends', 'composer'],
   ['chat.follow-up-behavior', 'composer'],
+  ['chat.questions-placement', 'composer'],
   ['chat.large-text-paste', 'composer'],
+  ['chat.document-attach', 'composer'],
   ['chat.subagent-read-only-banner', 'composer'],
-  ['chat.save-pasted-images', 'composer'],
+  ['chat.attachment-save-mode', 'composer'],
+  ['chat.keep-model-on-agent-switch', 'composer'],
   ['chat.spellcheck', 'composer'],
+  ['chat.snippet-picker', 'composer'],
   ['chat.input-history-scope', 'composer'],
   ['chat.input-history-limit', 'composer'],
   ['chat.session-assistance', 'assistance'],
@@ -59,3 +60,6 @@ const SEARCH_TARGET_TABS = new Map<string, ChatSettingsTab>([
 ]);
 
 export const chatSettingsTabForSearchTarget = (id: string): ChatSettingsTab | null => SEARCH_TARGET_TABS.get(id) ?? null;
+
+export const chatSettingsTabAnchors = (tab: ChatSettingsTab): string[] =>
+  [...SEARCH_TARGET_TABS].filter(([, owner]) => owner === tab).map(([id]) => id);

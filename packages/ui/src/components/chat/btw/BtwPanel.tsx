@@ -1,7 +1,7 @@
 import React from 'react';
 import { AnimatePresence } from 'motion/react';
 import { ComposerFloatingPanel } from '../composer/ui/ComposerFloatingPanel';
-import type { Message, Part } from '@/lib/opencode/model';
+import type { FormRequest, Message, Part } from '@/lib/opencode/model';
 import { getLastConversationRecord, isIncompleteAssistantTurn } from '@/lib/opencode/model';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
@@ -23,33 +23,37 @@ import {
     useRecoveredQuestions,
 } from '@/sync/sync-context';
 import { useStreamingStore } from '@/sync/streaming';
+import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { destroyBtwSession, filterBtwTailMessages, promoteBtwSession, type BtwSessionRef } from '@/lib/btw';
 import type { BtwPanelState } from './useBtwPanelState';
+import { readSessionNotice } from '@/lib/opencode/session-notices';
 import { ChatSurfaceProvider } from '../ChatSurfaceContext';
 import { ChatTranscriptDirectoryContext } from '../chatColumnSession';
 import { useMobileAutocompleteMaxHeight } from '../useMobileAutocompleteMaxHeight';
-import ChatMessage from '../ChatMessage';
+import MessageList from '../MessageList';
+import type { TimelineScrollContainerProps } from '../timeline/types';
+import { useBtwTranscriptFollow } from '@/hooks/useBtwTranscriptFollow';
+import { AttachedOverlayScrollbar } from '@/components/ui/AttachedOverlayScrollbar';
+import { useScrollShadow } from '@/components/ui/useScrollShadow';
 import { PermissionCard } from '../PermissionCard';
 import { FormCard } from '../FormCard';
+import { useDropSettledFormDrafts } from '@/hooks/useDropSettledFormDrafts';
 import { SessionErrorNotice } from '../SessionErrorNotice';
-import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
 const IDLE_SESSION_STATUS = { type: 'idle' as const };
 
-/**
- * The `/btw` peek panel.
- *
- * Rendered from inside the composer form, so the sheet docks exactly above
- * the main composer (`absolute bottom-full` on the composer column) on both
- * desktop and mobile — the main composer IS the btw input, so nothing may
- * cover it. Identity is derived from the parent session's metadata (see
- * `useBtwPanelState`), so the panel belongs to one parent session only.
- *
- * Three exits: collapse (panel minimizes to the composer chip, the composer
- * returns to the main session), promote (the fork becomes a normal session
- * and the app navigates to it), destroy (the fork is deleted; the main
- * conversation is never touched).
- */
+const BTW_BODY_STYLE: React.CSSProperties = { maxHeight: 'min(55vh, 520px)' };
+const BTW_SCROLL_CONTAINER_PROPS: TimelineScrollContainerProps = {
+    className: 'overlay-scrollbar-container min-h-0 w-full flex-1 overflow-y-auto overflow-x-hidden px-3 py-1',
+    // SAFETY: custom property the scroll-shadow styles read.
+    style: { '--scroll-shadow-size': '32px' } as React.CSSProperties,
+    'data-scroll-shadow': 'true',
+    'data-orientation': 'vertical',
+};
+
+const formCardKey = (form: FormRequest, directory: string, runtimeKey: string): string =>
+    [runtimeKey, directory, form.sessionID, form.id].join('\u0000');
+
 const BtwPanelView: React.FC<{ parentSessionId: string; panel: BtwPanelState; hidden: boolean; onExit: () => void }> = ({
     parentSessionId,
     panel,
@@ -59,7 +63,6 @@ const BtwPanelView: React.FC<{ parentSessionId: string; panel: BtwPanelState; hi
     const { t } = useI18n();
     useEscapeToExit(onExit, !panel.collapsed && Boolean(panel.pending || panel.creating || panel.btwSessionId));
 
-    // Each stage is its own keyed panel, so moving between them cross-fades.
     let stage: React.ReactNode = null;
     if (panel.btwSessionId && panel.btwDirectory) {
         stage = (
@@ -109,7 +112,6 @@ const BtwPanelView: React.FC<{ parentSessionId: string; panel: BtwPanelState; hi
         );
     }
 
-    // `hidden`: collapsed while the parent's own request takes the dock.
     return <AnimatePresence>{hidden ? null : stage}</AnimatePresence>;
 };
 
@@ -134,10 +136,6 @@ type BtwSessionData = {
     isEmpty: boolean;
 };
 
-/**
- * Live session data for the fork, all keyed by the fork's own ids. Only the
- * fork's tail (messages after the inherited-history boundary) is shown.
- */
 const useBtwSessionData = (
     sessionId: string,
     directory: string,
@@ -167,7 +165,7 @@ const useBtwSessionData = (
     const sessionRecoveredQuestions = useRecoveredQuestions(sessionId, directory);
 
     const tailRecords = React.useMemo(
-        () => filterBtwTailMessages(messageRecords, boundaryMessageID),
+        () => filterBtwTailMessages(messageRecords, boundaryMessageID).filter((record) => !readSessionNotice(record.info)),
         [boundaryMessageID, messageRecords],
     );
 
@@ -179,8 +177,6 @@ const useBtwSessionData = (
         if (statusType === 'busy' || statusType === 'retry') {
             return true;
         }
-        // Plumbing roles trail the assistant message, so the working state
-        // follows the last conversation message, not the last record.
         return isIncompleteAssistantTurn(getLastConversationRecord(tailRecords)?.info);
     }, [sessionPermissions.length, sessionForms.length, status.type, tailRecords]);
 
@@ -196,7 +192,6 @@ const useBtwSessionData = (
     };
 };
 
-/** Composer and popup handlers get first refusal; the owner decides cancel versus collapse. */
 const useEscapeToExit = (onExit: () => void, enabled: boolean): void => {
     React.useEffect(() => {
         if (!enabled) return;
@@ -210,44 +205,6 @@ const useEscapeToExit = (onExit: () => void, enabled: boolean): void => {
     }, [enabled, onExit]);
 };
 
-/**
- * Stick-to-bottom auto-scroll. Streaming grows content inside one message
- * without changing the record count, so following the tail needs a
- * ResizeObserver on the content wrapper — data-driven effects alone would
- * stop following mid-stream.
- */
-const useAutoScroll = (
-    bodyRef: React.RefObject<HTMLDivElement | null>,
-    contentRef: React.RefObject<HTMLDivElement | null>,
-    contentReady: boolean,
-): ((event: React.UIEvent<HTMLDivElement>) => void) => {
-    const stickToBottomRef = React.useRef(true);
-    // `contentReady` is a dependency because the refs are only attached once
-    // the empty state gives way to the message list; an effect keyed on the
-    // refs alone would run against `null` and never re-attach the observer.
-    React.useEffect(() => {
-        if (!contentReady) return;
-        const content = contentRef.current;
-        const element = bodyRef.current;
-        if (element && stickToBottomRef.current) {
-            element.scrollTop = element.scrollHeight;
-        }
-        if (!content || typeof ResizeObserver === 'undefined') return;
-        const observer = new ResizeObserver(() => {
-            const body = bodyRef.current;
-            if (body && stickToBottomRef.current) {
-                body.scrollTop = body.scrollHeight;
-            }
-        });
-        observer.observe(content);
-        return () => observer.disconnect();
-    }, [bodyRef, contentReady, contentRef]);
-    return React.useCallback((event: React.UIEvent<HTMLDivElement>) => {
-        const element = event.currentTarget;
-        stickToBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
-    }, []);
-};
-
 const BtwFrame: React.FC<{
     actions?: React.ReactNode;
     onTitleClick?: () => void;
@@ -255,9 +212,10 @@ const BtwFrame: React.FC<{
     collapsed?: boolean;
     headerSpinner?: boolean;
     draftHint?: string;
+    maxHeight?: number;
     children?: React.ReactNode;
-}> = ({ actions, onTitleClick, titleClickLabel, collapsed, headerSpinner, draftHint, children }) => (
-    <ComposerFloatingPanel role="dialog" ariaLabel="btw" compact={collapsed} header={<>
+}> = ({ actions, onTitleClick, titleClickLabel, collapsed, headerSpinner, draftHint, maxHeight, children }) => (
+    <ComposerFloatingPanel role="dialog" ariaLabel="btw" compact={collapsed} maxHeight={maxHeight} header={<>
             {onTitleClick ? (
                 <Tooltip>
                     <TooltipTrigger asChild>
@@ -289,7 +247,7 @@ const BtwFrame: React.FC<{
         {children ? (
             <>
                 {children}
-                <div className="h-2" />
+                <div className="h-2 shrink-0" />
             </>
         ) : null}
     </ComposerFloatingPanel>
@@ -349,8 +307,6 @@ const BtwSheet: React.FC<{
         </div>
     );
 
-    // Collapsed strip and expanded sheet are separate panels: cross-fade
-    // between them, and let the whole sheet's exit reach whichever is shown.
     return (
         <AnimatePresence propagate>
             {collapsed ? (
@@ -375,11 +331,6 @@ const BtwSheet: React.FC<{
     );
 };
 
-/**
- * Collapsed mode: only the header strip stays docked above the composer. The
- * fork keeps running in the background; a spinner replaces the header icon
- * while it is busy so activity stays visible without the message list.
- */
 const BtwCollapsedStrip: React.FC<{
     sessionRef: BtwSessionRef;
     actions: React.ReactNode;
@@ -408,31 +359,18 @@ const BtwExpandedSheet: React.FC<{
 }> = ({ sessionRef, boundaryMessageID, actions, onTitleClick, titleClickLabel }) => {
     const data = useBtwSessionData(sessionRef.btwSessionId, sessionRef.directory, boundaryMessageID);
     const bodyRef = React.useRef<HTMLDivElement | null>(null);
-    const contentRef = React.useRef<HTMLDivElement | null>(null);
-    const handleBodyScroll = useAutoScroll(bodyRef, contentRef, !data.isEmpty);
-    // With the on-screen keyboard open the composer (this panel's anchor)
-    // rises, and a vh-based cap would push the panel under the app header.
-    // Same protection as the composer autocomplete popups: clamp the scroll
-    // body to the space actually available above the anchor. The hook measures
-    // room for the scroll body itself, but the panel header and bottom spacer
-    // sit inside the same frame above/below it — reserve their height too.
     const BTW_FRAME_CHROME_PX = 48;
-    const availableMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, true, 520 + BTW_FRAME_CHROME_PX);
-    const mobileMaxHeight = availableMaxHeight !== undefined
-        ? Math.max(120, availableMaxHeight - BTW_FRAME_CHROME_PX)
-        : undefined;
+    const frameMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, true, 520 + BTW_FRAME_CHROME_PX, 0, 'btw');
 
     return (
-        <BtwFrame actions={actions} onTitleClick={onTitleClick} titleClickLabel={titleClickLabel} collapsed={false}>
+        <BtwFrame actions={actions} onTitleClick={onTitleClick} titleClickLabel={titleClickLabel} collapsed={false} maxHeight={frameMaxHeight}>
             <ChatSurfaceProvider mode="peek">
                 <ChatTranscriptDirectoryContext.Provider value={sessionRef.directory}>
                     <BtwMessages
+                        key={sessionRef.btwSessionId}
                         sessionRef={sessionRef}
                         data={data}
                         bodyRef={bodyRef}
-                        contentRef={contentRef}
-                        onBodyScroll={handleBodyScroll}
-                        maxHeight={mobileMaxHeight}
                     />
                 </ChatTranscriptDirectoryContext.Provider>
             </ChatSurfaceProvider>
@@ -444,11 +382,13 @@ const BtwMessages: React.FC<{
     sessionRef: BtwSessionRef;
     data: BtwSessionData;
     bodyRef: React.RefObject<HTMLDivElement | null>;
-    contentRef: React.RefObject<HTMLDivElement | null>;
-    onBodyScroll: (event: React.UIEvent<HTMLDivElement>) => void;
-    maxHeight?: number;
-}> = ({ sessionRef, data, bodyRef, contentRef, onBodyScroll, maxHeight }) => {
+}> = ({ sessionRef, data, bodyRef }) => {
     const { t } = useI18n();
+    const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
+    const follow = useBtwTranscriptFollow();
+    const scrollerRef = React.useMemo(() => ({ current: follow.scroller }), [follow.scroller]);
+    useScrollShadow(scrollerRef);
+    useDropSettledFormDrafts({ sessionId: sessionRef.btwSessionId, directory: sessionRef.directory }, data.sessionForms, data.sessionRecoveredQuestions, runtimeKey);
 
     if (data.isEmpty) {
         return (
@@ -459,67 +399,62 @@ const BtwMessages: React.FC<{
         );
     }
 
-    return (
-        <ScrollableOverlay
-            ref={bodyRef}
-            onScroll={onBodyScroll}
-            useScrollShadow
-            scrollShadowSize={32}
-            data-scroll-shadow="true"
-            data-selection-menu-boundary="true"
-            outerClassName="max-h-[min(55vh,520px)] min-h-0"
-            outerStyle={maxHeight !== undefined ? { maxHeight } : undefined}
-            className="px-3 py-1"
-            disableHorizontal
-        >
-            <div ref={contentRef}>
-                {data.messageRecords.map((record, index) => (
-                    <ChatMessage
-                        key={record.info.id}
-                        message={record}
-                        nextMessage={data.messageRecords[index + 1]}
-                        isInActiveTurn={index === data.messageRecords.length - 1}
-                        activeStreamingPhase={
-                            record.info.id === data.streamingMessageId ? data.activeStreamingPhase : null
-                        }
-                    />
-                ))}
-                {data.sessionForms.length > 0 || data.sessionPermissions.length > 0 || data.sessionRecoveredQuestions.length > 0 ? (
-                    <div>
-                        {data.sessionForms.map((form) => (
-                            <FormCard key={form.id} form={form} />
-                        ))}
-                        {data.sessionRecoveredQuestions.map((question) => (
-                            <FormCard key={question.form.id} form={question.form} recovered={question} />
-                        ))}
-                        {data.sessionPermissions.map((permission) => (
-                            <PermissionCard key={permission.id} permission={permission} />
-                        ))}
-                    </div>
-                ) : null}
-                {/* A turn OpenCode stops before any reply exists (an unusable
-                    model, a provider that fails to load) leaves only the
-                    question here; the same notice as the main chat says why. */}
-                <SessionErrorNotice sessionId={sessionRef.btwSessionId} directory={sessionRef.directory} />
-                {/* Always reserve this row so the content does not shift down
-                    by a line when the indicator disappears. */}
-                <div
-                    className={cn(
-                        'flex items-center gap-2 px-1 py-2 text-xs text-muted-foreground',
-                        !data.sessionIsWorking && 'invisible',
-                    )}
-                    aria-hidden={!data.sessionIsWorking}
-                >
-                    {/* Hidden, not removed: it must not keep stepping then. */}
-                    <PauseClock paused={!data.sessionIsWorking}>
-                        <Spinner className="size-3.5" />
-                    </PauseClock>
-                    <span>{t('chat.btw.working')}</span>
+    const footer = (
+        <>
+            {data.sessionForms.length > 0 || data.sessionPermissions.length > 0 || data.sessionRecoveredQuestions.length > 0 ? (
+                <div>
+                    {data.sessionForms.map((form) => (
+                        <FormCard key={formCardKey(form, sessionRef.directory, runtimeKey)} form={form} keepDraft directory={sessionRef.directory} />
+                    ))}
+                    {data.sessionRecoveredQuestions.map((question) => (
+                        <FormCard key={formCardKey(question.form, question.directory, runtimeKey)} form={question.form} recovered={question} />
+                    ))}
+                    {data.sessionPermissions.map((permission) => (
+                        <PermissionCard key={permission.id} permission={permission} />
+                    ))}
                 </div>
+            ) : null}
+            <SessionErrorNotice sessionId={sessionRef.btwSessionId} directory={sessionRef.directory} />
+            <div
+                className={cn(
+                    'flex items-center gap-2 px-1 py-2 text-xs text-muted-foreground',
+                    !data.sessionIsWorking && 'invisible',
+                )}
+                aria-hidden={!data.sessionIsWorking}
+            >
+                <PauseClock paused={!data.sessionIsWorking}>
+                    <Spinner className="size-3.5" />
+                </PauseClock>
+                <span>{t('chat.btw.working')}</span>
             </div>
-        </ScrollableOverlay>
+        </>
+    );
+
+    return (
+        <div
+            ref={bodyRef}
+            data-selection-menu-boundary="true"
+            className="overlay-scrollbar-wrapper relative flex min-h-0 w-full flex-1 flex-col overflow-hidden"
+            style={BTW_BODY_STYLE}
+        >
+            <MessageList
+                sessionKey={sessionRef.btwSessionId}
+                messages={data.messageRecords}
+                sessionIsWorking={data.sessionIsWorking}
+                activeStreamingMessageId={data.streamingMessageId}
+                activeStreamingPhase={data.activeStreamingPhase}
+                isLoadingOlder={false}
+                directory={sessionRef.directory}
+                listFooter={footer}
+                registerList={follow.registerList}
+                endPinningReleased={follow.endPinningReleased}
+                onTimelineDataChange={follow.onTimelineDataChange}
+                stickyUserHeader={false}
+                scrollContainerProps={BTW_SCROLL_CONTAINER_PROPS}
+            />
+            <AttachedOverlayScrollbar scroller={follow.scroller} disableHorizontal />
+        </div>
     );
 };
 
-/** Memoized: the composer re-renders on every keystroke, and nothing here depends on the draft text. */
 export const BtwPanel = React.memo(BtwPanelView);

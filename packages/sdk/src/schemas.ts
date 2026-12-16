@@ -1,22 +1,47 @@
-// Host-side parsing. OpenChamber (browser host and server) imports this to
-// validate an untrusted guest's manifest and messages with zod. Guests import
-// `@openchamber/sdk`, which carries no schema library.
 export {
+  actionsSchema,
+  commandsSchema,
+  guestLinksSchema,
+  guestProviderLogosSchema,
   openChamberManifestSchema,
   PACKAGE_VERSION_PATTERN,
   packageManifestSchema,
   parseManifest,
   parseManifestJson,
+  sourceControlServiceLoginSchema,
 } from './parse.ts';
 export type { ManifestDocument } from './parse.ts';
-export { guestStorageRequestSchema, guestStorageResultSchema, guestWorkspaceSnapshotSchema } from './workspace-schemas.ts';
+export { guestToolCardSchema, guestToolInputCodeSchema, guestToolsSchema } from './tool-presentation-schemas.ts';
+export { guestStorageRequestSchema, guestStorageResultSchema, guestWorkspaceSnapshotSchema, guestProjectIconSchema } from './workspace-schemas.ts';
 export { guestStatusControlsSchema, guestStatusControlEventSchema } from './status-control-schemas.ts';
 export { guestStatusViewSchema } from './status-view-schemas.ts';
 export { mentionItemSchema, mentionsResolveResultSchema, serviceHostCallSchema } from './service-host-schemas.ts';
+export {
+  openCodePluginContributionObjectSchema,
+  openCodePluginContributionSchema,
+  openCodePluginOptionFieldSchema,
+  openCodePluginOptionsObjectSchema,
+  openCodePluginOptionsResultSchema,
+  openCodePluginOptionsSetPayloadSchema,
+  openCodePluginOptionsSnapshotSchema,
+} from './opencode-plugin-schemas.ts';
 export type { ServiceHostCall } from './service-host-schemas.ts';
 export { guestPopoverClosedEventSchema, guestPopoverRequestSchema } from './popover-schemas.ts';
+export { guestTrackerRequestSchema, guestTrackerResultSchema } from './tracker-reads-schemas.ts';
+export { guestItemSchema } from './item-schemas.ts';
+export {
+  decodeServiceTransfer,
+  encodeServiceTransfer,
+  SERVICE_TRANSFER_HEAD_MAX,
+  serviceTransferRequestHeadSchema,
+  serviceTransferResponseHeadSchema,
+} from './service-bytes-schemas.ts';
+export type { ServiceTransferRequestHead } from './service-bytes-schemas.ts';
 export {
   guestMessageSchema,
+  guestNotifyRequestSchema,
+  guestNotifyResultSchema,
+  guestTrackerEnvelopeSchema,
   hostMessageSchema,
   parseGuestMessage,
   parseHostMessage,
@@ -34,6 +59,7 @@ export {
   trackerProviderMethodSchema,
   trackerProviderSchemasV1,
 } from './service-provider-schemas.ts';
+export { waitArgsSchema, waitCheckOutcomeSchema, waitCheckResultSchema, waitStartResultSchema } from './waits-schemas.ts';
 export {
   surfaceClipboardAnswerSchema,
   surfaceControllerSchema,

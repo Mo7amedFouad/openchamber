@@ -1,21 +1,26 @@
 import React from 'react';
+import { stopCurrentOperation } from '@/sync/prompt-take-back';
+import { isSharedPagesSurfaceShown } from '@/components/chat/sharePages/sharedPagesShown';
 import { isVimEditorEventTarget } from '@/lib/editorFocus';
-import { isTerminalEventTarget } from '@/lib/terminalFocus';
+import { getTerminalFocusOwner, isTerminalEventTarget } from '@/lib/terminalFocus';
+import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { activateAdjacentSessionTab, activateSessionTabByIndex, closeSessionTabAndActivateNeighbour } from '@/lib/sessionTabs';
 import { navigateSessionHistory } from '@/lib/sessionNavigationHistory';
 import { useSelectionStore } from '@/sync/selection-store';
-import * as sessionActions from '@/sync/session-actions';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { toggleExpandedContextZone } from '@/lib/workspace/toggleExpandedZone';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useCurrentSessionActivity } from '@/hooks/useSessionActivity';
 import { useKeybinds } from '@/hooks/useKeybind';
 import { handleSettingsShortcut } from './useSettingsKeyboardShortcuts';
 import { createWorktreeSession } from '@/lib/worktreeSessionCreator';
+import { machineProjectInView } from '@/lib/worktrees/machineProjectInView';
+import { activeSpaceTarget, providersOfSpaceOffer, spaceModelOffer } from '@/lib/spaces/space-model-offer';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { cycleThinkingVariant } from '@/lib/cycleThinkingVariant';
-import { canUseElectronDesktopIPC, getMiniChatRuntimeArgs, invokeDesktop, isVSCodeRuntime } from '@/lib/desktop';
+import { canUseElectronDesktopIPC, getMiniChatRuntimeArgs, invokeDesktop, isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
 import {
   eventMatchesShortcut,
   eventMatchesShortcutPrefix,
@@ -29,14 +34,18 @@ import {
   type ShortcutActionId,
 } from '@/lib/shortcuts';
 import { ShortcutRegistry } from '@/lib/shortcuts/registry';
+import { guestsInScope, useGuestScopeStore } from '@/lib/guests/folders';
+import { machineGuestSurfacesInScope } from '@/lib/guests/machine-store';
 import { enabledGuestSurfaces } from '@/lib/guests/surfaces';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { useGuestsStore } from '@/lib/guests/store';
 import { getVisibleContextRailSurfaces } from '@/lib/surfaces/registry';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
+import { hasConnectedSourceControlAccount, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
+import { isSubagentsSurfaceShown } from '@/components/chat/subagents/panel';
 import { isWorkflowsSurfaceShown } from '@/lib/workflows/panel';
+import { useSyncRuntime } from '@/sync/sync-context';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { getCycledPrimaryAgentName } from '@/components/chat/mobileControlsUtils';
 import { focusChatInput } from '@/components/chat/composer/editor/dom';
@@ -49,10 +58,12 @@ import {
   invokeActiveSelectionAddToChat,
 } from '@/lib/addSelectionToChat';
 import { isIMECompositionEvent } from '@/lib/ime';
+import { useComposerAbortEscape } from './useComposerAbortEscape';
 import { getNextFavoriteModel } from '@/lib/modelRefs';
 import { dispatchPromptHistorySearch } from '@/components/chat/composer/state/promptHistorySearchRoute';
 import { isLinuxPlatform } from '@/lib/platform';
-import { canUseDigitShortcut, hasActiveBtwComposer, hasOpenDropdown, isEditableEventTarget, shouldStopDropdownImeEscape } from './keyboard-shortcut-dom';
+import { openOrToggleLeadDraft } from '@/sync/session-lead';
+import { canUseDigitShortcut, hasActiveBtwComposer, hasOpenDropdown, isEditableEventTarget, typesOutsidePrefixField, shouldStopDropdownImeEscape } from './keyboard-shortcut-dom';
 
 const dropdownTargetSelector = [
   '[data-slot="dropdown-menu-content"]', '[data-slot="select-content"]', '[role="combobox"]',
@@ -63,28 +74,36 @@ const dropdownTargetSelector = [
 function hasOverlayOpen(): boolean {
   const state = useUIStore.getState();
   return state.isCommandPaletteOpen
+    || state.isFileContentSearchOpen
     || state.isHelpDialogOpen
     || state.isProjectActionsDialogOpen
     || state.isSessionSwitcherOpen
     || state.isAboutDialogOpen
     || state.isSettingsDialogOpen
+    || state.isTimelineDialogOpen
     || state.runOverviewKey !== null
     || state.isImagePreviewOpen;
 }
 
 export const useKeyboardShortcuts = () => {
   const openNewSessionDraft = useSessionUIStore((s) => s.openNewSessionDraft);
-  const armAbortPrompt = useSessionUIStore((s) => s.armAbortPrompt);
-  const clearAbortPrompt = useSessionUIStore((s) => s.clearAbortPrompt);
   const currentSessionId = useSessionUIStore((s) => s.currentSessionId);
+  const { childStores } = useSyncRuntime();
   const currentDirectory = useDirectoryStore((s) => s.currentDirectory);
   const effectiveDirectory = useEffectiveDirectory();
   const activeProject = useProjectsStore((s) => s.getActiveProject());
   const { themeMode, setThemeMode } = useThemeSystem();
   const { phase: sessionPhase } = useCurrentSessionActivity();
-  const abortPrimedUntilRef = React.useRef<number | null>(null);
-  const abortPrimedSessionRef = React.useRef<string | null>(null);
-  const abortPrimedTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { handleKeyDown: handleAbortEscapeKeyDown, reset: resetAbortPriming } = useComposerAbortEscape({
+    isBlocked: () => hasOverlayOpen() || hasOpenDropdown(),
+    resolveTarget: (target) => {
+      const pinnedColumn = target.closest<HTMLElement>('[data-chat-column="pinned"]');
+      return pinnedColumn
+        ? { sessionId: pinnedColumn.dataset.chatSessionId ?? null, working: pinnedColumn.dataset.chatWorking === 'true' }
+        : { sessionId: currentSessionId, working: sessionPhase !== 'idle' };
+    },
+    abort: (sessionId) => { void stopCurrentOperation(sessionId); },
+  });
   const themeModeRef = React.useRef(themeMode);
   const dispatcherRef = React.useRef<ShortcutDispatcher | null>(null);
   const selectionToolbarDispatcherRef = React.useRef<ShortcutDispatcher | null>(null);
@@ -119,16 +138,6 @@ export const useKeyboardShortcuts = () => {
 
   React.useEffect(() => { themeModeRef.current = themeMode; }, [themeMode]);
 
-  const resetAbortPriming = React.useCallback(() => {
-    if (abortPrimedTimeoutRef.current) {
-      clearTimeout(abortPrimedTimeoutRef.current);
-      abortPrimedTimeoutRef.current = null;
-    }
-    abortPrimedUntilRef.current = null;
-    abortPrimedSessionRef.current = null;
-    clearAbortPrompt();
-  }, [clearAbortPrompt]);
-
   const toggleTerminalSurface = () => {
     if (!currentDirectory) return;
     useUIStore.getState().openContextSurface(normalizeContextPanelDirectoryKey(currentDirectory), 'terminal');
@@ -136,8 +145,6 @@ export const useKeyboardShortcuts = () => {
 
   useKeybinds({
     open_command_palette: () => {
-      // The palette renders only in the MainLayout (web and desktop); in VS Code
-      // this keystroke is Quick Open.
       if (isVSCodeRuntime()) return false;
       useUIStore.getState().toggleCommandPalette();
     },
@@ -146,7 +153,6 @@ export const useKeyboardShortcuts = () => {
       useUIStore.getState().setTimelineDialogOpen(true);
     },
     toggle_source_board: () => {
-      // A desktop and web page: the phone shell and VS Code have no board.
       const state = useUIStore.getState();
       if (state.isMobile || isVSCodeRuntime()) return false;
       state.setSourceBoardOpen(!state.isSourceBoardOpen);
@@ -157,9 +163,6 @@ export const useKeyboardShortcuts = () => {
         state.setSessionSwitcherOpen(true);
         return;
       }
-      // The switcher dropdown only mounts while the sidebar is collapsed;
-      // with the sidebar visible the list is already on screen, so the
-      // shortcut opens the sidebar's session search instead.
       if (state.isSidebarOpen) {
         window.dispatchEvent(new CustomEvent('openchamber:sidebar-session-search'));
         return;
@@ -168,19 +171,7 @@ export const useKeyboardShortcuts = () => {
     },
     toggle_prompt_navigator: () => {
       const state = useUIStore.getState();
-      const hasOverlay = state.isSettingsDialogOpen
-        || state.isCommandPaletteOpen
-        || state.isHelpDialogOpen
-        || state.isSessionSwitcherOpen
-        || state.isAboutDialogOpen
-        || state.isTimelineDialogOpen
-        || state.runOverviewKey !== null
-        || state.isImagePreviewOpen;
-      if (
-        !state.promptNavigatorEnabled
-        || state.isMobile
-        || hasOverlay
-      ) {
+      if (!state.promptNavigatorEnabled || state.isMobile || hasOverlayOpen()) {
         return false;
       }
       state.togglePromptNavigatorPanel();
@@ -189,7 +180,6 @@ export const useKeyboardShortcuts = () => {
       useUIStore.getState().toggleHelpDialog();
     },
     open_project_actions: () => {
-      // Desktop and web only: VS Code and the phone shell run no project actions.
       const state = useUIStore.getState();
       if (state.isMobile || isVSCodeRuntime()) return false;
       state.setProjectActionsDialogOpen(!state.isProjectActionsDialogOpen);
@@ -221,18 +211,29 @@ export const useKeyboardShortcuts = () => {
       }
     },
     new_chat: () => {
-      useUIStore.getState().setSessionSwitcherOpen(false);
-      openNewSessionDraft(currentSessionId && currentDirectory
-        ? { directoryOverride: currentDirectory }
-        : undefined);
+      guardGuestPageLeave(() => {
+        useUIStore.getState().setSessionSwitcherOpen(false);
+        openNewSessionDraft(currentSessionId && currentDirectory
+          ? { directoryOverride: currentDirectory }
+          : undefined);
+      });
     },
     new_chat_worktree: () => {
-      useUIStore.getState().setSessionSwitcherOpen(false);
-      if (!isVSCodeRuntime()) {
-        createWorktreeSession();
-        return;
-      }
-      openNewSessionDraft();
+      guardGuestPageLeave(() => {
+        useUIStore.getState().setSessionSwitcherOpen(false);
+        if (!isVSCodeRuntime()) {
+          createWorktreeSession(machineProjectInView());
+          return;
+        }
+        openNewSessionDraft();
+      });
+    },
+    new_lead: () => {
+      if (isVSCodeRuntime()) return false;
+      guardGuestPageLeave(() => {
+        useUIStore.getState().setSessionSwitcherOpen(false);
+        openOrToggleLeadDraft(currentSessionId && currentDirectory ? { directoryOverride: currentDirectory } : undefined);
+      });
     },
     cycle_theme: () => {
       const modes: Array<'light' | 'dark' | 'system'> = ['light', 'dark', 'system'];
@@ -256,14 +257,9 @@ export const useKeyboardShortcuts = () => {
     cycle_agent: (event) => {
       if (hasActiveBtwComposer()) return false;
       const state = useUIStore.getState();
-      const hasOverlay = state.isSettingsDialogOpen
-        || state.isCommandPaletteOpen
-        || state.isHelpDialogOpen
-        || state.isSessionSwitcherOpen
-        || state.isAboutDialogOpen;
       const isChatInputTarget = event.target instanceof Element
         && Boolean(event.target.closest('[data-chat-input="true"]'));
-      if (hasOverlay || !isChatInputTarget) return false;
+      if (hasOverlayOpen() || !isChatInputTarget) return false;
       const combo = getEffectiveShortcutCombo('cycle_agent', state.shortcutOverrides);
       const backward = combo && !combo.includes('shift') ? normalizeCombo(`shift+${combo}`) : '';
       const direction = backward && eventMatchesShortcut(event, backward) ? -1 : 1;
@@ -275,38 +271,26 @@ export const useKeyboardShortcuts = () => {
       if (sessionId) {
         useSelectionStore.getState().pickSessionAgent(sessionId, next);
       }
-      config.setAgent(next);
+      config.setAgent(next, { pick: true });
       state.addRecentAgent(next);
     },
     toggle_terminal: () => {
-      // Desktop and web only: no terminal surface renders in VS Code, where
-      // this keystroke toggles the bottom panel.
       if (useUIStore.getState().isMobile || isVSCodeRuntime()) return false;
       return toggleTerminalSurface();
     },
     toggle_context_panel_expanded: () => {
-      // No ContextPanel renders in VS Code, so the store change would be invisible.
       if (useUIStore.getState().isMobile || isVSCodeRuntime() || !currentDirectory) return false;
       toggleExpandedContextZone(currentDirectory);
     },
     open_model_selector: () => {
       if (hasActiveBtwComposer()) return false;
       const state = useUIStore.getState();
-      const hasOverlay = state.isCommandPaletteOpen
-        || state.isHelpDialogOpen
-        || state.isSessionSwitcherOpen
-        || state.isAboutDialogOpen;
-      if (state.isSettingsDialogOpen || hasOverlay) return false;
+      if (hasOverlayOpen()) return false;
       state.setModelSelectorOpen(!state.isModelSelectorOpen);
     },
     cycle_thinking_variant: () => {
       if (hasActiveBtwComposer()) return false;
-      const state = useUIStore.getState();
-      const hasOverlay = state.isCommandPaletteOpen
-        || state.isHelpDialogOpen
-        || state.isSessionSwitcherOpen
-        || state.isAboutDialogOpen;
-      if (state.isSettingsDialogOpen || hasOverlay) return false;
+      if (hasOverlayOpen()) return false;
       if (!cycleThinkingVariant(useSessionUIStore.getState().currentSessionId)) return false;
     },
     cycle_favorite_model_forward: () => cycleFavoriteModel(1),
@@ -318,26 +302,16 @@ export const useKeyboardShortcuts = () => {
     },
     toggle_dictation: () => {
       if (hasActiveBtwComposer()) return false;
-      const state = useUIStore.getState();
-      if (
-        state.isCommandPaletteOpen
-        || state.isHelpDialogOpen
-        || state.isSessionSwitcherOpen
-        || state.isSettingsDialogOpen
-      ) {
-        return false;
-      }
+      if (hasOverlayOpen()) return false;
       window.dispatchEvent(new CustomEvent('openchamber:dictation-toggle'));
     },
     abort_run: () => {
       if (sessionPhase === 'idle' || !currentSessionId) return false;
-      void sessionActions.abortCurrentOperation(currentSessionId);
+      void stopCurrentOperation(currentSessionId);
     },
   });
 
   function navigateSessionHistoryByShortcut(event: KeyboardEvent, delta: -1 | 1): boolean | void {
-    // An editor that already handled the chord (CodeMirror outdent/indent)
-    // keeps it.
     if (event.defaultPrevented) return false;
     return navigateSessionHistory(delta) ? undefined : false;
   }
@@ -345,15 +319,11 @@ export const useKeyboardShortcuts = () => {
   function cycleFavoriteModel(delta: number): boolean | void {
     if (hasActiveBtwComposer()) return false;
     const state = useUIStore.getState();
-    const hasOverlay = state.isCommandPaletteOpen
-      || state.isHelpDialogOpen
-      || state.isSessionSwitcherOpen
-      || state.isAboutDialogOpen;
-    if (state.isSettingsDialogOpen || hasOverlay) return false;
+    if (hasOverlayOpen()) return false;
     const config = useConfigStore.getState();
     const next = getNextFavoriteModel(
       state.favoriteModels,
-      config.providers,
+      providersOfSpaceOffer(spaceModelOffer(activeSpaceTarget()), config.providers),
       state.hiddenModels,
       { providerID: config.currentProviderId, modelID: config.currentModelId },
       delta,
@@ -362,9 +332,15 @@ export const useKeyboardShortcuts = () => {
     config.setProvider(next.providerID);
     config.setModel(next.modelID);
     const sessionId = useSessionUIStore.getState().currentSessionId;
-    if (sessionId) useSelectionStore.getState().pickSessionModel(sessionId, next.providerID, next.modelID);
+    if (sessionId) {
+      const selection = useSelectionStore.getState();
+      selection.saveSessionModelSelection(sessionId, next.providerID, next.modelID);
+      const agentName = selection.getSessionAgentSelection(sessionId) || config.currentAgentName;
+      if (agentName) selection.saveAgentModelForSession(sessionId, agentName, next.providerID, next.modelID);
+      selection.pickSessionModel(sessionId, next.providerID, next.modelID);
+    }
     state.addRecentModel(next.providerID, next.modelID);
-    state.setLastSelectedModel(next.providerID, next.modelID);
+    state.setLastSelectedModel(next.providerID, next.modelID, config.activeDirectoryKey);
   }
 
   React.useEffect(() => {
@@ -372,6 +348,7 @@ export const useKeyboardShortcuts = () => {
       const handler = shortcutRegistry.get(actionId);
       return handler ? handler(event) !== false : false;
     };
+    const terminalZoomKeyCodes = new Set<string>();
     const handleTerminalShortcutCapture = (event: KeyboardEvent) => {
       if (!isTerminalEventTarget(event.target)) return;
       const getBinding = (actionId: ShortcutActionId) => getEffectiveShortcutCombo(
@@ -383,6 +360,19 @@ export const useKeyboardShortcuts = () => {
       if (actionId && invokeRegistered(actionId, event)) {
         event.preventDefault();
         event.stopPropagation();
+        return;
+      }
+      if (getTerminalFocusOwner(event.target) === 'main' && !isDesktopShell() && !isVSCodeRuntime() && !isMobileSurfaceRuntime() && !event.defaultPrevented && !isIMECompositionEvent(event)) {
+        const zoom = eventMatchesShortcut(event, getBinding('zoom_in')) ? 'zoom-in'
+          : eventMatchesShortcut(event, getBinding('zoom_out')) ? 'zoom-out'
+          : eventMatchesShortcut(event, getBinding('zoom_reset')) ? 'zoom-reset' : null;
+        if (zoom) {
+          event.preventDefault();
+          event.stopPropagation();
+          terminalZoomKeyCodes.add(event.code);
+          window.dispatchEvent(new CustomEvent('openchamber:zoom', { detail: zoom }));
+          return;
+        }
       }
     };
     const handleSelectionToolbarKeyDownCapture = (event: KeyboardEvent) => {
@@ -435,6 +425,7 @@ export const useKeyboardShortcuts = () => {
         || isTerminalEventTarget(target)
         || isVimEditorEventTarget(target)
         || dropdownOpen
+        || state.isImagePreviewOpen
       ) {
         return;
       }
@@ -448,67 +439,13 @@ export const useKeyboardShortcuts = () => {
         state.setSettingsDialogOpen(false);
       }
     };
-    // Double Escape stops a run only from a chat's own composer. Escape
-    // anywhere else belongs to what has focus (dialogs, panels, menus), and
-    // an Escape the composer spent on itself (a picker, shell mode, the
-    // expanded input, a selection) arrives here already prevented.
-    const handleAbortEscapeKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      const target = event.target instanceof Element ? event.target : null;
-      const fromComposer = Boolean(target?.closest('[data-chat-input="true"]'))
-        && !target?.closest('[data-btw-composer="true"]');
-      if (event.defaultPrevented || !fromComposer || isIMECompositionEvent(event)) {
-        resetAbortPriming();
-        return;
-      }
-      const hasOverlay = hasOverlayOpen() || hasOpenDropdown();
-      // The composer of a chat pinned in the side panel stops that chat's
-      // session, which the column names on its root; the main composer stops
-      // the main chat's.
-      const pinnedColumn = target?.closest<HTMLElement>('[data-chat-column="pinned"]') ?? null;
-      const abortSessionId = pinnedColumn ? pinnedColumn.dataset.chatSessionId ?? null : currentSessionId;
-      const abortable = pinnedColumn ? pinnedColumn.dataset.chatWorking === 'true' : sessionPhase !== 'idle';
-      if (
-        hasOverlay
-        || !abortable
-        || !abortSessionId
-      ) {
-        resetAbortPriming();
-        return;
-      }
-      const now = Date.now();
-      if (abortPrimedUntilRef.current && now < abortPrimedUntilRef.current && abortPrimedSessionRef.current === abortSessionId) {
-        resetAbortPriming();
-        if (pinnedColumn) {
-          event.preventDefault();
-          void sessionActions.abortCurrentOperation(abortSessionId);
-        } else if (invokeRegistered('abort_run', event)) {
-          event.preventDefault();
-        }
-        return;
-      }
-      event.preventDefault();
-      const expiresAt = armAbortPrompt(3000, abortSessionId) ?? now + 3000;
-      abortPrimedUntilRef.current = expiresAt;
-      abortPrimedSessionRef.current = abortSessionId;
-      if (abortPrimedTimeoutRef.current) clearTimeout(abortPrimedTimeoutRef.current);
-      abortPrimedTimeoutRef.current = setTimeout(() => {
-        if (abortPrimedUntilRef.current && Date.now() >= abortPrimedUntilRef.current) {
-          resetAbortPriming();
-        }
-      }, Math.max(expiresAt - now, 0));
+    const handlePrefixPress = (event: PointerEvent) => {
+      if (isEditableEventTarget(event.target)) dispatcher.clear();
     };
     const handleActivePrefixKeyDownCapture = (event: KeyboardEvent) => {
       if (isTerminalEventTarget(event.target)) return;
       if (!dispatcher.hasActivePrefix()) return;
-      // An unmodified completion key typed into an editable target is only a
-      // deliberate sequence when the prefix was armed from that same target;
-      // otherwise it is regular typing and must not be swallowed.
-      if (
-        !event.ctrlKey && !event.metaKey && !event.altKey
-        && isEditableEventTarget(event.target)
-        && dispatcher.getActivePrefixTarget() !== event.target
-      ) {
+      if (typesOutsidePrefixField(event, dispatcher.getActivePrefixTarget())) {
         dispatcher.clear();
         return;
       }
@@ -552,9 +489,17 @@ export const useKeyboardShortcuts = () => {
             isVSCode: isVSCodeRuntime(),
             screenWidth: window.innerWidth,
             tabs: panel?.tabs ?? [],
-            sourceControlConnected: Object.values(useSourceControlAuthStore.getState().entries).some((entry) => entry.status?.status === 'connected'),
-            workflowsShown: isWorkflowsSurfaceShown(panel?.tabs ?? [], effectiveDirectory),
-            extras: enabledGuestSurfaces(useGuestsStore.getState().guests, getRuntimeUrlResolver().authenticatedAsset),
+            sourceControlConnected: hasConnectedSourceControlAccount(useSourceControlAuthStore.getState().entries, directory),
+            workflowsShown: isWorkflowsSurfaceShown(effectiveDirectory),
+            receivedPagesShown: isSharedPagesSurfaceShown(),
+            subagentsShown: isSubagentsSurfaceShown(childStores),
+            extras: [
+              ...enabledGuestSurfaces(
+                guestsInScope(useGuestsStore.getState().guests, useGuestScopeStore.getState().paths),
+                getRuntimeUrlResolver().authenticatedAsset,
+              ),
+              ...machineGuestSurfacesInScope(),
+            ],
           });
           const target = visibleSurfaces[switchSurfaceDigit - 1];
           if (target) {
@@ -599,8 +544,6 @@ export const useKeyboardShortcuts = () => {
     const handleWindowFocus = () => {
       if (useUIStore.getState().isMobile) return;
       if (windowFocusFrame !== null) cancelAnimationFrame(windowFocusFrame);
-      // The element that held focus gets it back after the window's own
-      // event; check what holds it once that has happened.
       windowFocusFrame = requestAnimationFrame(() => {
         windowFocusFrame = requestAnimationFrame(() => {
           windowFocusFrame = null;
@@ -616,9 +559,11 @@ export const useKeyboardShortcuts = () => {
     const handleKeyUp = (event: KeyboardEvent) => {
       heldKeysRef.current.delete(event.key.toLowerCase());
       heldKeysRef.current.delete(resolveShortcutEventKey(event).toLowerCase());
+      if (terminalZoomKeyCodes.delete(event.code)) event.stopPropagation();
     };
     const handleBlur = () => {
       heldKeysRef.current.clear();
+      terminalZoomKeyCodes.clear();
       dispatcher.handleBlur();
       selectionToolbarDispatcher.handleBlur();
     };
@@ -628,6 +573,7 @@ export const useKeyboardShortcuts = () => {
     window.addEventListener('keydown', handleTerminalShortcutCapture, true);
     window.addEventListener('keydown', handleEscapeKeyDownCapture, true);
     window.addEventListener('keydown', handleActivePrefixKeyDownCapture, true);
+    window.addEventListener('pointerdown', handlePrefixPress, true);
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keydown', handleAbortEscapeKeyDown);
     window.addEventListener('blur', handleBlur);
@@ -635,8 +581,6 @@ export const useKeyboardShortcuts = () => {
     window.addEventListener('pointerup', inputRedirect.releaseMiddleClick, true);
     window.addEventListener('pointercancel', inputRedirect.releaseMiddleClick, true);
     window.addEventListener('focusin', inputRedirect.rememberColumn, true);
-    // Pair a Linux middle click with its paste before a focused editor can
-    // consume it. Keyboard paste keeps the bubble listener below.
     const captureMiddleClickPaste = isLinuxPlatform();
     const handleMiddleClickPaste = (event: ClipboardEvent) => {
       inputRedirect.captureMiddleClickPaste(event);
@@ -663,11 +607,10 @@ export const useKeyboardShortcuts = () => {
       window.removeEventListener('keydown', handleTerminalShortcutCapture, true);
       window.removeEventListener('keydown', handleEscapeKeyDownCapture, true);
       window.removeEventListener('keydown', handleActivePrefixKeyDownCapture, true);
+      window.removeEventListener('pointerdown', handlePrefixPress, true);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keydown', handleAbortEscapeKeyDown);
       window.removeEventListener('blur', handleBlur);
     };
-  }, [armAbortPrompt, currentSessionId, dispatcher, effectiveDirectory, inputRedirect, resetAbortPriming, selectionToolbarDispatcher, sessionPhase]);
-
-  React.useEffect(() => () => resetAbortPriming(), [resetAbortPriming]);
+  }, [childStores, currentSessionId, dispatcher, effectiveDirectory, handleAbortEscapeKeyDown, inputRedirect, resetAbortPriming, selectionToolbarDispatcher, sessionPhase]);
 };

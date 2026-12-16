@@ -60,6 +60,7 @@ function installGuestScrollbarActivity(doc) {
 }
 var GUEST_SCROLLBAR_SCRIPT = `(${installGuestScrollbarActivity.toString()})(document);`;
 // packages/sdk/src/manifest.ts
+var GUEST_PROVIDER_LOGO_BYTES_MAX = 1024 * 1024;
 var TRACKER_URL_TOKENS = ["{id}", "{segment}", "{segments+}"];
 var TRACKER_URL_TOKEN_SET = new Set(TRACKER_URL_TOKENS);
 // packages/sdk/src/session-events.ts
@@ -80,6 +81,8 @@ var SERVICE_SCHEDULE_IDLE_MS = 10 * 60000;
 var MENTIONS_IDLE_MS = 10 * 60000;
 // packages/sdk/src/file-editor.ts
 var patternExpressions = new Map;
+// packages/sdk/src/opencode-plugin.ts
+var RESERVED_OPTION_KEYS = new Set(["prototype", "constructor"]);
 // packages/sdk/src/contract.ts
 var GUEST_FILE_STAT_KINDS = ["file", "directory", "other", "missing"];
 var GUEST_GENERATE_LATE_KEEP_MS = 60 * 60000;
@@ -104,6 +107,7 @@ var HOST_REQUEST_ERROR_CODES = [
   "DENIED",
   "NO_MODEL",
   "MODEL_FAILED",
+  "TOO_MANY_NOTIFICATIONS",
   "UNSUPPORTED"
 ];
 var SERVICE_STATUS_VALUES = ["stopped", "starting", "ready", "failed"];
@@ -113,11 +117,13 @@ var fileStatKindSet = new Set(GUEST_FILE_STAT_KINDS);
 var HOST_PUSH_TYPES = new Set([
   "workspace",
   "shells",
+  "knowledge",
   "ready",
   "directory",
   "session",
   "connection",
   "settings",
+  "opencode-plugin-options",
   "session-lifecycle",
   "item",
   "resolve",
@@ -128,7 +134,9 @@ var HOST_PUSH_TYPES = new Set([
   "file-open",
   "file-snapshot",
   "file-saved",
-  "generate-late"
+  "generate-late",
+  "microphone-audio",
+  "microphone-ended"
 ]);
 // packages/sdk/src/service-providers.ts
 var BROWSER_CONTROL_ACTIONS = [
@@ -185,6 +193,7 @@ var postOutbound = async (url, handle, request, timeoutMs, fail) => {
 var NOTIFICATIONS_PROVIDER_PATH = "/notifications";
 var NOTIFICATIONS_PROVIDER_WIRE_VERSION = 1;
 var NOTIFICATIONS_PROVIDER_METHODS = ["auth.verify", "auth.probe", "notify"];
+var NOTIFICATIONS_PROVIDER_ERROR_MESSAGE_MAX = 2000;
 var NOTIFICATIONS_PROVIDER_IDLE_MS = 10 * 60000;
 var NOTIFICATIONS_OUTBOUND_PATH = "/notifications/outbound";
 var NOTIFICATIONS_OUTBOUND_TIMEOUT_MS = 20000;
@@ -278,7 +287,7 @@ var readBody = (req) => new Promise((resolve, reject) => {
   req.on("error", reject);
 });
 var failure = (message, status) => {
-  const error = { message };
+  const error = { message: message.slice(0, NOTIFICATIONS_PROVIDER_ERROR_MESSAGE_MAX) || "Unexpected failure" };
   if (status !== undefined)
     error.status = status;
   return { ok: false, error };

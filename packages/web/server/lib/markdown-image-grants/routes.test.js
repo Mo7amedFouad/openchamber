@@ -174,6 +174,17 @@ describe('session image assets', () => {
     ]);
   });
 
+  it('matches a Markdown image with non-ASCII letters that the chat sends percent-encoded', async () => {
+    const fixture = await createFixture({ sources: [], markdown: '![](.tmp/测试图片.png)' });
+    await fs.mkdir(path.join(fixture.directory, '.tmp'));
+    await fs.writeFile(path.join(fixture.directory, '.tmp', '测试图片.png'), PNG);
+
+    const encoded = encodeURI('.tmp/测试图片.png');
+    const response = await prepare(fixture.app, fixture.directory, [encoded]);
+
+    expect(response.body.results).toEqual([expect.objectContaining({ source: encoded, status: 'ready' })]);
+  });
+
   it('authorizes reference-style image syntax using its resolved destination', async () => {
     const source = 'reference.png';
     const fixture = await createFixture({
@@ -241,6 +252,35 @@ describe('session image assets', () => {
       { source: shotPath, status: 'ready', path: shotPath },
       { source: backgroundPath, status: 'ready', path: backgroundPath },
       { source: otherPath, status: 'error' },
+    ]);
+  });
+
+  it('reads the page of a call a harness spilled into the action text, as the plugin revives it', async () => {
+    const fixture = await createFixture({ sources: [] });
+    const [onPage, sibling, unreferenced] = ['on-page.png', 'sibling.png', 'unreferenced.png']
+      .map((name) => path.join(fixture.directory, name));
+    await Promise.all([onPage, sibling, unreferenced].map((file) => fs.writeFile(file, PNG)));
+    const spilled = (fields) => ({ action: JSON.stringify({ awaitAnswer: true, ...fields }) });
+    const message = {
+      id: 'msg_1',
+      type: 'assistant',
+      content: [
+        { type: 'tool', name: 'openchamber_render', id: 'call_1', state: { status: 'running', input: spilled({ html: `<img src="${onPage}">`, parameters: null }) } },
+        // The spilled object's own parameters win over its siblings.
+        { type: 'tool', name: 'openchamber_render', id: 'call_2', state: { status: 'running', input: spilled({ html: `<img src="${sibling}">`, parameters: { html: `<img src="${onPage}">` } }) } },
+      ],
+    };
+    fixture.fetchMock.mockImplementation(async () => new Response(JSON.stringify(message), { status: 200, headers: { 'content-type': 'application/json' } }));
+
+    const first = await preparePage(fixture.app, fixture.directory, 'call_1', [onPage, unreferenced]);
+    expect(first.body.results).toEqual([
+      { source: onPage, status: 'ready', path: onPage },
+      { source: unreferenced, status: 'error' },
+    ]);
+    const second = await preparePage(fixture.app, fixture.directory, 'call_2', [onPage, sibling]);
+    expect(second.body.results).toEqual([
+      { source: onPage, status: 'ready', path: onPage },
+      { source: sibling, status: 'error' },
     ]);
   });
 

@@ -2,13 +2,14 @@ import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import * as gitHttp from '@/lib/gitApiHttp';
 import { opencodeClient } from '@/lib/opencode/client';
+import { isWaitingSteer } from '@/lib/opencode/model';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useSessionWorktreeStore } from './session-worktree-store';
 import { expandSlashCommandGoalObjective, materializeOpenDraftSession, resolveSendSelection, routeMessage, useSessionUIStore } from './session-ui-store';
 import { ChildStoreManager } from './child-store';
-import { setSyncRefs } from './sync-refs';
-import { setActionRefs, setOptimisticRefs } from './session-actions';
+import { getAllSyncSessions, setSyncRefs } from './sync-refs';
+import { revertToMessage, setActionRefs, setOptimisticRefs } from './session-actions';
 import { useSkillsStore } from '@/stores/useSkillsStore';
 import { useSpaceArchivesStore } from '@/lib/spaces/space-archives';
 import { useCommandsStore } from '@/stores/useCommandsStore';
@@ -20,6 +21,7 @@ import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 import { CHAT_DRAFT_PROJECT_ID } from '@/lib/chatDirectories';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { isSessionUnread } from './session-unread';
 import { useUIStore } from '@/stores/useUIStore';
 import { createContextPart } from '@/lib/messages/contextParts';
 import { useSpacesStore } from '@/lib/spaces/spaces-store';
@@ -36,6 +38,20 @@ import { subscribeSpaceSessionProject } from './space-session-project';
  * These tests focus on the contract layer: that setAttachment/getAttachment work
  * correctly and that the contract helpers produce correct results.
  */
+
+// A send compares its selection with the server's session record. Unless a
+// test says otherwise, the server holds what the sync store holds.
+let serverSessionRead;
+beforeEach(() => {
+  serverSessionRead = spyOn(opencodeClient, 'getSession').mockImplementation(async (id) => (
+    getAllSyncSessions().find((session) => session.id === id) ?? { id }
+  ));
+});
+afterEach(() => serverSessionRead.mockRestore());
+
+// The client decides the model and agent writes inside its send order; a stub
+// does the same and keeps the result on the call it records.
+const withResolvedSelection = async (params) => Object.assign(params, await params.resolveSelection?.());
 
 describe('session-worktree-store worktree routing', () => {
   beforeEach(() => {
@@ -317,6 +333,40 @@ describe('routeMessage directory scoping', () => {
 
     expect(requests).toEqual([['committed', 'session-a', '/session/project'], ['shell', 'session-a'], ['shell', 'session-a']]);
   });
+
+  test('admits later input after committing a revert while the shell is still running', async () => {
+    const childStores = new ChildStoreManager();
+    const store = childStores.ensureChild('/session/project', { bootstrap: false });
+    setActionRefs(childStores, () => '/session/project');
+    store.setState({ session: [{ id: 'session-long-shell', revert: { messageID: 'msg_reverted' } }] });
+    let releaseShell = () => {};
+    const shellGate = new Promise((resolve) => { releaseShell = resolve; });
+    const admitted = [];
+    const commit = spyOn(opencodeClient, 'commitRevert').mockImplementation(async () => {
+      store.setState({ session: [{ id: 'session-long-shell' }] });
+    });
+    const shell = spyOn(opencodeClient, 'shellSession').mockImplementation(async (params) => {
+      admitted.push(params.command);
+      if (params.command === 'long-running') await shellGate;
+      return 'msg';
+    });
+    const runShell = (content) => routeMessage({ sessionId: 'session-long-shell', directory: '/session/project', content, providerID: 'provider-a', modelID: 'model-a', inputMode: 'shell' });
+    try {
+      const first = runShell('long-running');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const second = runShell('next');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const admittedBeforeExit = [...admitted];
+      releaseShell();
+      await Promise.all([first, second]);
+      expect(admittedBeforeExit).toEqual(['long-running', 'next']);
+    } finally {
+      releaseShell();
+      commit.mockRestore();
+      shell.mockRestore();
+      setActionRefs(new ChildStoreManager(), () => '');
+    }
+  });
 });
 
 describe('resolveSendSelection thinking level', () => {
@@ -393,7 +443,7 @@ describe('routeMessage agent the folder lacks (#5522)', () => {
     const originalSendCommand = opencodeClient.sendCommand;
     opencodeClient.listCommands = async () => [{ name: 'agent-check-test' }];
     opencodeClient.sendCommand = async (params) => {
-      calls.push(params);
+      calls.push(await withResolvedSelection(params));
     };
     try {
       await routeMessage({
@@ -527,6 +577,31 @@ describe('sendMessage captured target', () => {
     expect(calls[0].directory).toBe('/captured/project');
   });
 
+  // The send path defers a waiting question only after a plain prompt reached its session (#5391).
+  test('reports the route the send took and the session it went to', async () => {
+    const target = { runtimeKey: getRuntimeKey(), sessionId: 'session-captured', directory: '/captured/project' };
+    const send = async (content, inputMode = 'normal') => {
+      let sent;
+      await useSessionUIStore.getState().sendMessage(
+        content, 'provider-a', 'model-a', undefined, undefined, undefined, undefined, undefined, inputMode, { target, onSent: (route) => { sent = route; } },
+      );
+      return sent;
+    };
+    const listCommands = spyOn(opencodeClient, 'listCommands').mockImplementation(async () => [{ name: 'goal-route-test' }]);
+    const sendCommand = spyOn(opencodeClient, 'sendCommand').mockImplementation(async () => {});
+    const shellSession = spyOn(opencodeClient, 'shellSession').mockImplementation(async () => 'msg');
+    try {
+      expect(await send('hello')).toEqual({ route: 'prompt', sessionId: 'session-captured' });
+      expect(await send('/goal-route-test pause')).toEqual({ route: 'command', sessionId: 'session-captured' });
+      expect(await send('pwd', 'shell')).toEqual({ route: 'shell', sessionId: 'session-captured' });
+      expect([calls.length, sendCommand.mock.calls.length, shellSession.mock.calls.length]).toEqual([1, 1, 1]);
+    } finally {
+      listCommands.mockRestore();
+      sendCommand.mockRestore();
+      shellSession.mockRestore();
+    }
+  });
+
   test('does not send a captured target through a different runtime', async () => {
     let error = null;
     try {
@@ -650,6 +725,31 @@ describe('sendMessage captured target', () => {
     { target: { runtimeKey: getRuntimeKey(), sessionId: 'session-captured', directory: '/captured/project' } },
   );
 
+  test('[issue-7456] a send that keeps the session model switches nothing and follows nothing', async () => {
+    const selection = useSelectionStore.getState();
+    selection.clearSessionSelections('session-captured');
+    // Another client already moved the session to model-b.
+    opencodeClient.getSession = async () => ({ agent: 'build', model: { providerID: 'provider-a', id: 'model-b' } });
+    opencodeClient.sendMessage = async (params) => {
+      calls.push(await withResolvedSelection(params));
+      return 'msg';
+    };
+    const sendFromComposer = (keepSessionModel) => useSessionUIStore.getState().sendMessage(
+      'message', 'provider-a', 'model-a', 'build', undefined, undefined, undefined, undefined, 'normal',
+      { target: { runtimeKey: getRuntimeKey(), sessionId: 'session-captured', directory: '/captured/project' }, keepSessionModel },
+    );
+
+    await sendFromComposer(true);
+    expect(calls.at(-1).model).toBeUndefined();
+    // The session's model stays the one this composer follows, so a later pick is not mistaken for a stale one.
+    expect(useSelectionStore.getState().sessionFollowedModels.get('session-captured')).toBeUndefined();
+
+    selection.pickSessionModel('session-captured', 'provider-a', 'model-a');
+    await sendFromComposer(false);
+    expect(calls.at(-1).model).toEqual({ providerID: 'provider-a', id: 'model-a' });
+    expect(selection.getSessionModelPick('session-captured')).toBeNull();
+  });
+
   test('the send that switches the session to a picked agent settles the pick; a failed one gives it back', async () => {
     const selection = useSelectionStore.getState();
     selection.clearSessionSelections('session-captured');
@@ -695,11 +795,13 @@ describe('sendMessage captured target', () => {
     let finish;
     let started;
     const leaving = new Promise((resolve) => { started = resolve; });
-    opencodeClient.sendMessage = (params) => new Promise((resolve) => {
-      calls.push(params);
-      finish = resolve;
-      started();
-    });
+    opencodeClient.sendMessage = async (params) => {
+      calls.push(await withResolvedSelection(params));
+      return new Promise((resolve) => {
+        finish = resolve;
+        started();
+      });
+    };
     const sending = sendWithAgent('plan');
     await leaving;
     expect(selection.getSessionAgentPick('session-captured')).toBeNull();
@@ -810,6 +912,50 @@ describe('slash-command goal objectives', () => {
       name: 'review',
       template: 'Review the requested scope.',
     }])).toBe('Review the requested scope.\n\nauth module');
+  });
+
+  test('expands a uniquely matched capitalization variant and keeps arguments unchanged', () => {
+    expect(expandSlashCommandGoalObjective('/Issue--to-pr LIN-123 --Draft', [{
+      name: 'issue--to-pr',
+      template: 'Run the issue pipeline for $ARGUMENTS.',
+    }])).toBe('Run the issue pipeline for LIN-123 --Draft.');
+    expect(expandSlashCommandGoalObjective('/Move "Src Old" Dist Extra', [{
+      name: 'move',
+      template: 'Move $1 to $2',
+    }])).toBe('Move Src Old to Dist Extra');
+    // Only a space ends the command name; a newline keeps the text as typed.
+    expect(expandSlashCommandGoalObjective('/Review\nAuth Module', [{
+      name: 'review',
+      template: 'Review the requested scope.',
+    }])).toBe('/Review\nAuth Module');
+    expect(expandSlashCommandGoalObjective('/Issue--to-pr LIN-123', [{ name: 'issue--to-pr' }]))
+      .toBe('/issue--to-pr LIN-123');
+    expect(expandSlashCommandGoalObjective('/Reflect Focus on Auth', [], [{ name: 'reflect' }]))
+      .toBe('/reflect Focus on Auth');
+  });
+
+  test('prefers exact matches and refuses ambiguous or unknown slash text without rewriting', () => {
+    const dualCommands = [
+      { name: 'reflect', template: 'lower $ARGUMENTS' },
+      { name: 'Reflect', template: 'upper $ARGUMENTS' },
+    ];
+    expect(expandSlashCommandGoalObjective('/reflect Auth', dualCommands)).toBe('lower Auth');
+    expect(expandSlashCommandGoalObjective('/Reflect Auth', dualCommands)).toBe('upper Auth');
+    expect(expandSlashCommandGoalObjective('/REFLECT Auth', dualCommands)).toBe('/REFLECT Auth');
+
+    // Exact skill beats a case-insensitive command, and cross-kind case ambiguity does not expand.
+    expect(expandSlashCommandGoalObjective(
+      '/Reflect Auth',
+      [{ name: 'reflect', template: 'cmd $ARGUMENTS' }],
+      [{ name: 'Reflect' }],
+    )).toBe('/Reflect Auth');
+    expect(expandSlashCommandGoalObjective(
+      '/REFLECT Auth',
+      [{ name: 'reflect', template: 'cmd $ARGUMENTS' }],
+      [{ name: 'Reflect' }],
+    )).toBe('/REFLECT Auth');
+    expect(expandSlashCommandGoalObjective('/Unknown Auth', dualCommands)).toBe('/Unknown Auth');
+    expect(expandSlashCommandGoalObjective('/ reflect', dualCommands)).toBe('/ reflect');
   });
 });
 
@@ -970,7 +1116,7 @@ describe('working directory across a runtime switch', () => {
   });
 });
 
-describe('openNewSessionDraft project binding', () => {
+describe('openNewSessionDraft', () => {
   const projectA = { id: 'proj-a', path: '/projects/alpha', label: 'Alpha' };
   const projectB = { id: 'proj-b', path: '/projects/beta', label: 'Beta' };
 
@@ -993,6 +1139,44 @@ describe('openNewSessionDraft project binding', () => {
 
   afterEach(() => {
     getDeferredSafeStorage().removeItem(DRAFT_TARGET_KEY);
+  });
+
+  test('leaves a reply that finishes behind a new draft unread until the session opens', async () => {
+    const session = {
+      id: 'ses_draft_unread',
+      directory: projectB.path,
+      projectID: projectB.id,
+      title: 'Delayed reply',
+      time: { created: 1, updated: 1 },
+    };
+    const { setCurrentSession, openNewSessionDraft, closeNewSessionDraft } = useSessionUIStore.getState();
+    const { upsertSession, removeSessions } = useGlobalSessionsStore.getState();
+    const viewSession = spyOn(opencodeClient, 'viewSession').mockResolvedValue(undefined);
+    const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: { hasFocus: () => true } });
+
+    try {
+      upsertSession(session);
+      await setCurrentSession(session.id, session.directory);
+      expect(useSessionUIStore.getState().currentSessionId).toBe(session.id);
+      openNewSessionDraft();
+
+      const idle = 2;
+      upsertSession({ ...session, time: { ...session.time, updated: idle, idle } });
+      expect(viewSession).not.toHaveBeenCalled();
+      expect(isSessionUnread(useGlobalSessionsStore.getState().entityById.get(session.id))).toBe(true);
+
+      await setCurrentSession(session.id, session.directory);
+      expect(viewSession.mock.calls).toEqual([[session.id, idle, session.directory]]);
+      expect(isSessionUnread(useGlobalSessionsStore.getState().entityById.get(session.id))).toBe(false);
+    } finally {
+      closeNewSessionDraft();
+      await setCurrentSession(null);
+      removeSessions([session.id]);
+      viewSession.mockRestore();
+      if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
+      else Reflect.deleteProperty(globalThis, 'document');
+    }
   });
 
   test('defaults an implicit draft to Chat when active project differs', () => {
@@ -1027,6 +1211,27 @@ describe('openNewSessionDraft project binding', () => {
       expect(useConfigStore.getState().currentModelId).toBe('chosen');
     } finally {
       finishActivation();
+      useConfigStore.setState(original);
+    }
+  });
+
+  test('paints the Chats default on a chat draft before discovery, and the project default on a project draft', () => {
+    const original = useConfigStore.getState();
+    useConfigStore.setState({
+      activateDirectory: () => new Promise(() => {}),
+      providers: [], agents: [], settingsDefaultsLoaded: false, isConnected: false,
+      settingsDefaultModel: 'global/model', settingsDefaultAgent: 'build',
+      chatsDefaultModel: 'chat/model', chatsDefaultVariant: 'high', chatsDefaultAgent: 'plan',
+    });
+    useProjectsStore.setState({ projects: [{ ...projectA, defaultModel: 'project/model' }, projectB] });
+    try {
+      useSessionUIStore.getState().openNewSessionDraft({ target: 'chat' });
+      expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'chat', currentModelId: 'model', currentVariant: 'high', currentAgentName: 'plan' });
+      useSessionUIStore.getState().openNewSessionDraft({ selectedProjectId: projectA.id });
+      expect(useConfigStore.getState().currentProviderId).toBe('project');
+      useSessionUIStore.getState().openNewSessionDraft({ target: 'chat' });
+      expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'chat', currentModelId: 'model' });
+    } finally {
       useConfigStore.setState(original);
     }
   });
@@ -1931,7 +2136,9 @@ describe('routeMessage skill invocation', () => {
     // Commands and skills are resolved per directory. The commands store
     // excludes user skills, so a skill is only known to the skills store.
     useCommandsStore.setState({ commands: [], commandsByDirectory: {} });
-    useSkillsStore.setState({ skills: [], skillsByDirectory: {} });
+    // A complete skills read, so case variants may resolve; partial reads are
+    // covered through the real loader in slash-invocation.test.ts.
+    useSkillsStore.setState({ skills: [], skillsByDirectory: {}, skillsCompleteByDirectory: { '/skills/project': true } });
 
     originalSendCommand = opencodeClient.sendCommand;
     originalSendMessage = opencodeClient.sendMessage;
@@ -1957,8 +2164,27 @@ describe('routeMessage skill invocation', () => {
     opencodeClient.sendCommand = originalSendCommand;
     opencodeClient.sendMessage = originalSendMessage;
     opencodeClient.listCommands = originalListCommands;
-    useSkillsStore.setState({ skills: [], skillsByDirectory: {}, loadSkills: originalLoadSkills });
+    useSkillsStore.setState({ skills: [], skillsByDirectory: {}, skillsCompleteByDirectory: {}, loadSkills: originalLoadSkills });
     useCommandsStore.setState({ commands: [], commandsByDirectory: {} });
+  });
+
+  test('a newline or tab after the slash word keeps the text a plain prompt', async () => {
+    useCommandsStore.setState({ commandsByDirectory: { '/skills/project': [{ name: 'review' }] } });
+    liveLookup = async () => [{ name: 'review' }];
+
+    for (const content of ['/review\nsrc', '/review\tsrc']) {
+      const route = await routeMessage({
+        sessionId: 'session-command',
+        directory: '/skills/project',
+        content,
+        providerID: 'provider-a',
+        modelID: 'model-a',
+      });
+      expect(route).toBe('prompt');
+    }
+
+    expect(sendCommandCalls).toHaveLength(0);
+    expect(sendMessageCalls.map((call) => call.text)).toEqual(['/review\nsrc', '/review\tsrc']);
   });
 
   test('loads skills for an unloaded directory and attaches a skill found there', async () => {
@@ -2015,6 +2241,31 @@ describe('routeMessage skill invocation', () => {
       modelID: 'model-a',
     })).rejects.toThrow();
     expect(sendMessageCalls).toHaveLength(0);
+  });
+
+  test('a send captured on another runtime instance writes no file and sends nothing', async () => {
+    const originalWrite = opencodeClient.writeOpenCodeTempFiles;
+    const writes = [];
+    opencodeClient.writeOpenCodeTempFiles = async (directory, files, options) => {
+      if (options?.isCurrentRuntime && !options.isCurrentRuntime()) throw new Error('The file was not saved because the runtime changed.');
+      writes.push(files);
+      return files.map(({ filename }) => ({ filename, path: `/tmp/${filename}` }));
+    };
+    try {
+      await expect(routeMessage({
+        isCurrentRuntime: () => false,
+        sessionId: 'session-skill',
+        directory: '/skills/project',
+        content: 'see the archive',
+        providerID: 'provider-a',
+        modelID: 'model-a',
+        files: [{ type: 'file', mime: 'application/zip', url: `data:application/zip;base64,${btoa('PK')}`, filename: 'bundle.zip' }],
+      })).rejects.toThrow('runtime changed');
+      expect(writes).toHaveLength(0);
+      expect(sendMessageCalls).toHaveLength(0);
+    } finally {
+      opencodeClient.writeOpenCodeTempFiles = originalWrite;
+    }
   });
 
   test('attaches a user-installed skill without caller-provided mentions', async () => {
@@ -2091,6 +2342,22 @@ describe('routeMessage skill invocation', () => {
     expect(sendMessageCalls[0].skills.instructionFor(['audit'])).toBe('use: audit');
     expect(sendMessageCalls[0].messageId).toBeTruthy();
     expect(submissions).toBe(1);
+  });
+
+  test('only a steered prompt starts as a waiting steer; an ordinary send keeps its plain bubble', async () => {
+    const added = [];
+    setOptimisticRefs((input) => { added.push(input.message); }, () => {});
+
+    // Composer Send.
+    await routeMessage({ sessionId: 'session-plain', directory: '/skills/project', content: 'plain', providerID: 'provider-a', modelID: 'model-a' });
+    // Steer, and Send now from the queue: both hand the prompt over with delivery 'steer'.
+    await routeMessage({ sessionId: 'session-steer', directory: '/skills/project', content: 'steered', providerID: 'provider-a', modelID: 'model-a', delivery: 'steer' });
+
+    expect(added.map((message) => message.role)).toEqual(['user', 'user']);
+    expect(isWaitingSteer(added[0])).toBe(false);
+    expect('pending' in added[0]).toBe(false);
+    expect(isWaitingSteer(added[1])).toBe(true);
+    expect(sendMessageCalls.map((call) => call.delivery)).toEqual([undefined, 'steer']);
   });
 
   test('prefers a cached command over a same-name skill', async () => {
@@ -2194,6 +2461,45 @@ describe('routeMessage skill invocation', () => {
 
       await sendCommandCalls[0].commitRevert();
       expect(commitRevertCalls).toEqual([['session-command', '/skills/project']]);
+    });
+
+    test('waits for a pending revert before sending a slash command with context', async () => {
+      const childStores = new ChildStoreManager();
+      const store = childStores.ensureChild('/skills/project', { bootstrap: false });
+      store.setState({
+        session: [{ id: 'session-command', directory: '/skills/project' }],
+        message: { 'session-command': [{ id: 'msg_boundary', sessionID: 'session-command', role: 'user', time: { created: 1 } }] },
+      });
+      setActionRefs(childStores, () => '/skills/project');
+      setSyncRefs({}, childStores, '/skills/project');
+      let releaseStage = () => {};
+      const stageGate = new Promise((resolve) => { releaseStage = resolve; });
+      let started = () => {};
+      const stageStarted = new Promise((resolve) => { started = resolve; });
+      const readRestorePaths = spyOn(opencodeClient, 'readRevertRestorePaths').mockResolvedValue({ directory: '/skills/project', files: [] });
+      const stage = spyOn(opencodeClient, 'stageRevert').mockImplementation(async () => {
+        started();
+        await stageGate;
+        return { messageID: 'msg_boundary' };
+      });
+      try {
+        const reverting = revertToMessage('session-command', 'msg_boundary');
+        await stageStarted;
+        const sending = sendCommandWithContext();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        const sentBeforeStage = sendCommandCalls.length;
+        releaseStage();
+        await Promise.all([reverting, sending]);
+        expect(sentBeforeStage).toBe(0);
+        expect(sendCommandCalls).toHaveLength(1);
+        await sendCommandCalls[0].commitRevert();
+        expect(commitRevertCalls).toEqual([['session-command', '/skills/project']]);
+      } finally {
+        releaseStage();
+        readRestorePaths.mockRestore();
+        stage.mockRestore();
+        setActionRefs(new ChildStoreManager(), () => '');
+      }
     });
 
     test('reads the marker where the session lives when the send names another directory', async () => {
@@ -2453,6 +2759,238 @@ describe('routeMessage skill invocation', () => {
     expect(sendCommandCalls).toHaveLength(0);
     expect(sendMessageCalls).toHaveLength(0);
   });
+
+  test('accepts a uniquely matched capitalized command and preserves registered spelling and arguments', async () => {
+    liveLookup = async () => [
+      { name: 'reflect', template: 'Reflect on $ARGUMENTS' },
+      { name: 'MyCmd', template: 'Run $ARGUMENTS' },
+    ];
+    useSkillsStore.setState({ skillsByDirectory: { '/skills/project': [] } });
+
+    const route1 = await routeMessage({
+      sessionId: 'session-command',
+      directory: '/skills/project',
+      content: '/Reflect  Keep Case  And Spacing',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    });
+    const route2 = await routeMessage({
+      sessionId: 'session-command',
+      directory: '/skills/project',
+      content: '/Mycmd Line Two',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    });
+
+    expect(route1).toBe('command');
+    expect(route2).toBe('command');
+    expect(sendMessageCalls).toHaveLength(0);
+    expect(sendCommandCalls).toHaveLength(2);
+    expect(sendCommandCalls[0]).toMatchObject({ command: 'reflect', arguments: ' Keep Case  And Spacing' });
+    expect(sendCommandCalls[1]).toMatchObject({ command: 'MyCmd', arguments: 'Line Two' });
+  });
+
+  test('accepts a uniquely matched capitalized skill, uses registered spelling, and preserves arguments', async () => {
+    const optimisticMessages = [];
+    setOptimisticRefs((input) => { optimisticMessages.push(input.parts?.[0]?.text ?? null); }, () => {});
+    liveSkillsLoad = async (directory) => {
+      useSkillsStore.setState({
+        skillsByDirectory: {
+          [directory]: [{ name: 'reflect', path: '/skills/reflect/SKILL.md', scope: 'user', source: 'opencode' }],
+        },
+      });
+      return true;
+    };
+
+    const route = await routeMessage({
+      sessionId: 'session-skill',
+      directory: '/skills/project',
+      content: '/Reflect Focus on Auth',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    });
+
+    expect(route).toBe('prompt');
+    expect(sendCommandCalls).toHaveLength(0);
+    expect(sendMessageCalls).toHaveLength(1);
+    expect(sendMessageCalls[0].text).toBe('/reflect Focus on Auth');
+    expect(sendMessageCalls[0].skills.names).toEqual(['reflect']);
+    expect(optimisticMessages).toEqual(['/reflect Focus on Auth']);
+  });
+
+  test('resolves a capitalized command or skill via live discovery and keeps same-name command precedence', async () => {
+    liveLookup = async () => [{ name: 'reflect' }];
+    liveSkillsLoad = async (directory) => {
+      useSkillsStore.setState({
+        skillsByDirectory: {
+          [directory]: [{ name: 'reflect', path: '/skills/reflect/SKILL.md', scope: 'project', source: 'opencode' }],
+        },
+      });
+      return true;
+    };
+
+    const route = await routeMessage({
+      sessionId: 'session-command',
+      directory: '/skills/project',
+      content: '/Reflect Auth Flow',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    });
+
+    expect(route).toBe('command');
+    expect(liveLookupCalls).toEqual(['/skills/project']);
+    expect(sendCommandCalls).toHaveLength(1);
+    expect(sendCommandCalls[0]).toMatchObject({ command: 'reflect', arguments: 'Auth Flow' });
+    expect(sendMessageCalls).toHaveLength(0);
+  });
+
+  test('prefers exact matches over case-insensitive matches across commands and skills', async () => {
+    useCommandsStore.setState({
+      commandsByDirectory: {
+        '/skills/project': [{ name: 'reflect' }, { name: 'goal' }, { name: 'Goal' }],
+      },
+    });
+    useSkillsStore.setState({
+      skillsByDirectory: {
+        '/skills/project': [{ name: 'Reflect', path: '/skills/Reflect/SKILL.md', scope: 'project', source: 'opencode' }],
+      },
+    });
+
+    const skillRoute = await routeMessage({
+      sessionId: 'session-exact-skill',
+      directory: '/skills/project',
+      content: '/Reflect Exact Skill',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    });
+    const commandRoute = await routeMessage({
+      sessionId: 'session-exact-command',
+      directory: '/skills/project',
+      content: '/Goal Exact Command',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    });
+
+    expect(liveLookupCalls).toEqual([]);
+    expect(skillRoute).toBe('prompt');
+    expect(sendMessageCalls).toHaveLength(1);
+    expect(sendMessageCalls[0].text).toBe('/Reflect Exact Skill');
+    expect(sendMessageCalls[0].skills.names).toEqual(['Reflect']);
+
+    expect(commandRoute).toBe('command');
+    expect(sendCommandCalls).toHaveLength(1);
+    expect(sendCommandCalls[0]).toMatchObject({ command: 'Goal', arguments: 'Exact Command' });
+  });
+
+  test('never silently chooses between names differing only by case and never rewrites unknown or bare slash text', async () => {
+    liveLookup = async () => [{ name: 'clash' }, { name: 'Clash' }, { name: 'mixed' }];
+    liveSkillsLoad = async (directory) => {
+      useSkillsStore.setState({
+        skillsByDirectory: {
+          [directory]: [
+            { name: 'Mixed', path: '/skills/Mixed/SKILL.md', scope: 'project', source: 'opencode' },
+            { name: 'duo', path: '/skills/duo/SKILL.md', scope: 'project', source: 'opencode' },
+            { name: 'Duo', path: '/skills/Duo/SKILL.md', scope: 'project', source: 'opencode' },
+          ],
+        },
+      });
+      return true;
+    };
+
+    const cases = [
+      '/CLASH Keep Arg',
+      '/MIXED Cross Kind',
+      '/DUO Two Skills',
+      '/Unknown Arg',
+      '/',
+      '/ clash',
+    ];
+    for (const content of cases) {
+      const route = await routeMessage({
+        sessionId: 'session-ambiguous',
+        directory: '/skills/project',
+        content,
+        providerID: 'provider-a',
+        modelID: 'model-a',
+      });
+      expect(route).toBe('prompt');
+    }
+
+    expect(sendCommandCalls).toHaveLength(0);
+    expect(sendMessageCalls.map((call) => ({ text: call.text, skills: call.skills }))).toEqual(
+      cases.map((content) => ({ text: content, skills: undefined })),
+    );
+    // Bare '/' and '/ clash' never trigger live discovery.
+    expect(liveLookupCalls).toHaveLength(4);
+  });
+
+  test('rechecks live skills on retry after an earlier failed load wrote an empty entry, so an exact-case skill still wins', async () => {
+    useCommandsStore.setState({
+      commandsByDirectory: { '/skills/project': [{ name: 'reflect' }] },
+    });
+    // Simulate a previous failed loadSkills writing an empty array into skillsByDirectory.
+    useSkillsStore.setState({
+      skillsByDirectory: { '/skills/project': [] },
+    });
+    liveLookup = async () => [{ name: 'reflect' }];
+    let attempt = 0;
+    liveSkillsLoad = async (directory) => {
+      attempt += 1;
+      if (attempt === 1) {
+        useSkillsStore.setState({ skillsByDirectory: { [directory]: [] } });
+        return false;
+      }
+      useSkillsStore.setState({
+        skillsByDirectory: {
+          [directory]: [{ name: 'Reflect', path: '/skills/Reflect/SKILL.md', scope: 'project', source: 'opencode' }],
+        },
+      });
+      return true;
+    };
+
+    await expect(routeMessage({
+      sessionId: 'session-retry-skill',
+      directory: '/skills/project',
+      content: '/Reflect Check Exact',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    })).rejects.toThrow('Could not load skills to resolve /Reflect');
+    expect(sendCommandCalls).toHaveLength(0);
+    expect(sendMessageCalls).toHaveLength(0);
+
+    const route = await routeMessage({
+      sessionId: 'session-retry-skill',
+      directory: '/skills/project',
+      content: '/Reflect Check Exact',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    });
+
+    expect(route).toBe('prompt');
+    expect(sendCommandCalls).toHaveLength(0);
+    expect(sendMessageCalls).toHaveLength(1);
+    expect(sendMessageCalls[0].text).toBe('/Reflect Check Exact');
+    expect(sendMessageCalls[0].skills.names).toEqual(['Reflect']);
+  });
+
+  test('treats duplicate entries with the same exact spelling as one registered name', async () => {
+    liveLookup = async () => [
+      { name: 'reflect', template: 'First' },
+      { name: 'reflect', template: 'Second' },
+    ];
+
+    const route = await routeMessage({
+      sessionId: 'session-dup',
+      directory: '/skills/project',
+      content: '/Reflect Arg',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    });
+
+    expect(route).toBe('command');
+    expect(sendCommandCalls).toHaveLength(1);
+    expect(sendCommandCalls[0]).toMatchObject({ command: 'reflect', arguments: 'Arg' });
+  });
 });
 
 describe('goal objective directory scoping', () => {
@@ -2545,6 +3083,91 @@ describe('goal objective directory scoping', () => {
     expect(metadataWrites[0].patch.openchamber.goal.objective).toBe('Worktree inspects auth flow.');
   });
 
+  test('a capitalized slash-command goal objective expands with the target directory template and preserves argument casing', async () => {
+    const originalListCommands = opencodeClient.listCommands;
+    const originalLoadSkills = useSkillsStore.getState().loadSkills;
+    opencodeClient.listCommands = async () => [{ name: 'inspect' }];
+    useSkillsStore.setState({
+      skillsByDirectory: {},
+      skillsCompleteByDirectory: { '/repo/worktree': true },
+      loadSkills: async () => true,
+    });
+    try {
+      await useSessionUIStore.getState().sendMessage(
+        '/Inspect Auth Flow',
+        'provider-a',
+        'model-a',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        'normal',
+        { target: { runtimeKey: getRuntimeKey(), sessionId: 'session-worktree', directory: '/repo/worktree' } },
+      );
+
+      expect(metadataWrites).toHaveLength(1);
+      expect(metadataWrites[0].directory).toBe('/repo/worktree');
+      expect(metadataWrites[0].patch.openchamber.goal.objective).toBe('Worktree inspects Auth Flow.');
+    } finally {
+      opencodeClient.listCommands = originalListCommands;
+      useSkillsStore.setState({ skillsByDirectory: {}, skillsCompleteByDirectory: {}, loadSkills: originalLoadSkills });
+    }
+  });
+
+  test('goal mode loads unloaded skills before expanding a non-exact command so an exact skill or cross-kind conflict does not expand the wrong template', async () => {
+    const originalListCommands = opencodeClient.listCommands;
+    const originalLoadSkills = useSkillsStore.getState().loadSkills;
+    opencodeClient.listCommands = async () => [{ name: 'inspect' }];
+    useSkillsStore.setState({
+      skillsByDirectory: {},
+      skillsCompleteByDirectory: { '/repo/worktree': true },
+      loadSkills: async (directory) => {
+        useSkillsStore.setState({
+          skillsByDirectory: {
+            [directory]: [{ name: 'Inspect', path: '/skills/Inspect/SKILL.md', scope: 'project', source: 'opencode' }],
+          },
+        });
+        return true;
+      },
+    });
+    try {
+      await useSessionUIStore.getState().sendMessage(
+        '/Inspect Auth Flow',
+        'provider-a',
+        'model-a',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        'normal',
+        { target: { runtimeKey: getRuntimeKey(), sessionId: 'session-worktree', directory: '/repo/worktree' } },
+      );
+      expect(metadataWrites).toHaveLength(1);
+      expect(metadataWrites[0].patch.openchamber.goal.objective).toBe('/Inspect Auth Flow');
+
+      useSessionGoalArmStore.getState().setArmed(true, null);
+      await useSessionUIStore.getState().sendMessage(
+        '/INSPECT Auth Flow',
+        'provider-a',
+        'model-a',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        'normal',
+        { target: { runtimeKey: getRuntimeKey(), sessionId: 'session-worktree', directory: '/repo/worktree' } },
+      );
+      expect(metadataWrites).toHaveLength(2);
+      expect(metadataWrites[1].patch.openchamber.goal.objective).toBe('/INSPECT Auth Flow');
+    } finally {
+      opencodeClient.listCommands = originalListCommands;
+      useSkillsStore.setState({ skillsByDirectory: {}, skillsCompleteByDirectory: {}, loadSkills: originalLoadSkills });
+    }
+  });
+
   const sendQueued = (content, queuedGoal) => useSessionUIStore.getState().sendMessage(
     content,
     'provider-a',
@@ -2571,6 +3194,105 @@ describe('goal objective directory scoping', () => {
 
     expect(metadataWrites).toHaveLength(0);
     expect(useSessionGoalArmStore.getState().armed).toBe(true);
+  });
+
+  test('a queued message goes to OpenCode under the message and context ids it was given, and a part that carries its own id keeps it', async () => {
+    const sent = [];
+    opencodeClient.sendMessage = async (params) => {
+      sent.push(params);
+      return params.messageId;
+    };
+    await useSessionUIStore.getState().sendMessage(
+      'queued with context',
+      'provider-a',
+      'model-a',
+      undefined,
+      undefined,
+      undefined,
+      [{ text: 'quoted code', synthetic: true }, { id: 'msg_captured_part', text: 'captured annotation', synthetic: true }],
+      undefined,
+      'normal',
+      {
+        target: { runtimeKey: getRuntimeKey(), sessionId: 'session-worktree', directory: '/repo/worktree' },
+        queuedGoal: null,
+        skills: { names: ['deploy'], instructionFor: (names) => `use: ${names.join(',')}` },
+        messageIds: { message: 'msg_queued_prompt', context: (index) => `msg_queued_context_${index}`, skillInstruction: (names) => `msg_queued_instruction_${names.join('_')}` },
+      },
+    );
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0].messageId).toBe('msg_queued_prompt');
+    expect(sent[0].context.map((item) => item.id)).toEqual(['msg_queued_context_0', 'msg_captured_part']);
+    expect(sent[0].skills.instructionId(['deploy'])).toBe('msg_queued_instruction_deploy');
+  });
+
+  test('a lead-return note added ahead of a queued message takes an id of its own after the message\'s context ids', async () => {
+    const sent = [];
+    opencodeClient.sendMessage = async (params) => {
+      sent.push(params);
+      return params.messageId;
+    };
+    const hour = 3_600_000;
+    const now = Date.now();
+    const childStores = new ChildStoreManager();
+    childStores.ensureChild('/repo/worktree', { bootstrap: false }).setState({
+      session: [{ id: 'session-worktree', directory: '/repo/worktree', metadata: { openchamber: { lead: { at: now - 4 * hour } } } }],
+      message: { 'session-worktree': [
+        { id: 'msg_user', sessionID: 'session-worktree', role: 'user', time: { created: now - 3 * hour } },
+        { id: 'msg_report', sessionID: 'session-worktree', role: 'synthetic', text: 'report', metadata: { source: 'openchamber-session' }, time: { created: now - 2 * hour } },
+        { id: 'msg_reply', sessionID: 'session-worktree', role: 'assistant', agent: 'build', providerID: 'provider-a', modelID: 'model-a', finish: 'stop', time: { created: now - 2 * hour + 1, completed: now - 2 * hour + 2 } },
+      ] },
+    });
+    setSyncRefs({}, childStores, '/repo/worktree');
+    try {
+      await useSessionUIStore.getState().sendMessage(
+        'queued with context', 'provider-a', 'model-a', undefined, undefined, undefined,
+        [{ text: 'quoted code', synthetic: true }],
+        undefined, 'normal',
+        {
+          target: { runtimeKey: getRuntimeKey(), sessionId: 'session-worktree', directory: '/repo/worktree' },
+          queuedGoal: null,
+          messageIds: { message: 'msg_queued_prompt', context: (index) => `msg_queued_context_${index}`, skillInstruction: () => 'msg_queued_instruction' },
+        },
+      );
+    } finally {
+      setSyncRefs({}, new ChildStoreManager(), '');
+    }
+
+    expect(sent[0].context.map(({ id }) => id)).toEqual(['msg_queued_context_1', 'msg_queued_context_0']);
+    expect(sent[0].context[1].text).toBe('quoted code');
+  });
+
+  test('a queued message goes out by the route it was claimed with, whatever the catalog says now', async () => {
+    const sent = [];
+    const commands = [];
+    opencodeClient.sendMessage = async (params) => {
+      sent.push(params);
+      return params.messageId;
+    };
+    opencodeClient.sendCommand = async (params) => {
+      commands.push(params);
+    };
+    const sendClaimed = (slashRoute) => useSessionUIStore.getState().sendMessage(
+      '/Inspect auth flow',
+      'provider-a',
+      'model-a',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'normal',
+      { target: { runtimeKey: getRuntimeKey(), sessionId: 'session-worktree', directory: '/repo/worktree' }, queuedGoal: null, slashRoute },
+    );
+
+    await sendClaimed({ kind: 'skill', name: 'inspect' });
+    expect(commands).toHaveLength(0);
+    expect(sent.map((params) => [params.text, params.skills.names])).toEqual([['/inspect auth flow', ['inspect']]]);
+
+    useCommandsStore.setState({ commands: [], commandsByDirectory: {} });
+    await sendClaimed({ kind: 'command', name: 'inspect' });
+    expect(commands.map((params) => [params.command, params.arguments])).toEqual([['inspect', 'auth flow']]);
   });
 });
 
@@ -3090,19 +3812,17 @@ describe('setSessionDirectory and the model list', () => {
     useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null });
   });
 
-  test('a session that never loaded the model list takes the new folder for it', () => {
-    useConfigStore.setState({ providersLoaded: false });
-    useSessionUIStore.getState().setSessionDirectory('session-a', '/projects/hortai');
-    expect(useDirectoryStore.getState().currentDirectory).toBe('/projects/hortai');
-    expect(useSessionUIStore.getState().currentSessionDirectory).toBe('/projects/hortai');
-  });
-
-  test('a loaded model list stays, and with it the model of the session', () => {
-    useConfigStore.setState({ providersLoaded: true });
-    useSessionUIStore.getState().setSessionDirectory('session-a', '/projects/hortai');
-    expect(useDirectoryStore.getState().currentDirectory).toBe('/projects/gone');
-    expect(useSessionUIStore.getState().currentSessionDirectory).toBe('/projects/hortai');
-  });
+  for (const providersLoaded of [false, true]) {
+    test(`[issue-7951] the app follows the open session to its new folder, model list ${providersLoaded ? 'loaded' : 'not loaded'}`, () => {
+      useConfigStore.setState({ providersLoaded });
+      useSessionUIStore.getState().setSessionDirectory('session-a', '/projects/hortai');
+      expect(useSessionUIStore.getState().currentSessionDirectory).toBe('/projects/hortai');
+      expect(useDirectoryStore.getState().currentDirectory).toBe('/projects/hortai');
+      expect(opencodeClient.getDirectory()).toBe('/projects/hortai');
+      // The folder the next launch starts in, so it does not go back to the one the session left.
+      expect(getDeferredSafeStorage().getItem('lastDirectory')).toBe('/projects/hortai');
+    });
+  }
 
   test('another session changes nothing', () => {
     useConfigStore.setState({ providersLoaded: false });

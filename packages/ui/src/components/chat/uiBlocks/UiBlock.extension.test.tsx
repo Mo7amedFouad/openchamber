@@ -2,12 +2,13 @@ import { afterAll, describe, expect, mock, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { useConnectionRecoveryStore } from '@/components/connection/connectionRecovery';
 
 const realFetch = globalThis.fetch;
 globalThis.fetch = async () => new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
 const browser = new Window({ url: 'http://localhost/' });
 browser.document.write('<!doctype html><html><head></head><body></body></html>');
-Object.assign(globalThis, { window: browser, document: browser.document, navigator: browser.navigator,
+Object.assign(globalThis, { window: browser, document: browser.document, Event: browser.Event, CustomEvent: browser.CustomEvent, navigator: browser.navigator,
   localStorage: browser.localStorage, sessionStorage: browser.sessionStorage, HTMLElement: browser.HTMLElement,
   Element: browser.Element, Node: browser.Node, Text: browser.Text, SVGElement: browser.SVGElement,
   customElements: browser.customElements, MutationObserver: browser.MutationObserver, DOMParser: browser.DOMParser,
@@ -19,7 +20,8 @@ type Answer = (name: string, text: string) => Promise<void>;
 let frameAnswer: Answer | null = null;
 let frameAnswered: string | null = null;
 const chart = { guestId: 'desk', guestName: 'Desk', name: 'DeskChart', description: 'A chart', args: ['title'], entry: 'chart.html', height: 100, answers: false };
-mock.module('./useExtensionBlocks', () => ({ useExtensionBlocks: () => new Map([[chart.name, chart]]) }));
+let unread: string | null = null;
+mock.module('./useExtensionBlocks', () => ({ useExtensionBlocks: () => ({ blocks: unread ? new Map() : new Map([[chart.name, chart]]), unread }) }));
 // The real frame needs a browser; these tests are about what the block does with its answer.
 mock.module('./ExtensionBlockFrame', () => ({
   ExtensionBlockFrame: ({ answer, answered }: { answer: Answer; answered: string | null }) => {
@@ -56,6 +58,27 @@ const answer = (text: string) => {
   if (!frameAnswer) throw new Error('The frame did not mount');
   return frameAnswer('DeskChart', text);
 };
+
+describe('a block of a machine that has not said what it has', () => {
+  test('says so instead of failing the block, and keeps the parts it can draw', async () => {
+    unread = 'Workshop is offline';
+    const reported: string[][] = [];
+    await act(() => root.render(
+      <I18nProvider>
+        <ThemeSystemContext.Provider value={themeSystem}>
+          <UiBlock key="unread" source={SOURCE} complete host={{ kind: 'page', answered: null, submit: async () => {} }} onNotDrawn={(errors) => reported.push(errors)} />
+        </ThemeSystemContext.Provider>
+      </I18nProvider>,
+    ));
+    expect(container.textContent).toContain('Workshop is offline');
+    expect(container.textContent).not.toContain('could not be drawn');
+    expect(reported).toEqual([]);
+    await draw({ kind: 'reply', answered: null, submit: async () => {} }, 'root = Stack([chart, badge])\nchart = DeskChart("Sales")\nbadge = Badge("Ready")');
+    expect(container.textContent).toContain('Ready');
+    expect(container.textContent).toContain('Workshop is offline');
+    unread = null;
+  });
+});
 
 describe('a page with an extension frame', () => {
   const send = () => [...container.querySelectorAll('button')].some((button) => button.textContent === 'Send');
@@ -102,6 +125,16 @@ describe('a note on a frame that answers', () => {
     await writeNote('none of these');
     const send = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Send');
     if (!send) throw new Error('Expected a Send button');
+    await act(async () => useConnectionRecoveryStore.setState({ actionsUnavailable: true }));
+    try {
+      expect(send.disabled).toBe(true);
+      await act(async () => send.click());
+      expect(sent).toEqual([]);
+    } finally {
+      await act(async () => useConnectionRecoveryStore.setState({ actionsUnavailable: false }));
+    }
+    expect(sent).toEqual([]);
+    expect(send.disabled).toBe(false);
     await act(async () => send.click());
     expect(sent[0].picks).toEqual([{ value: 'DeskChart', note: 'none of these' }]);
     expect(frameAnswered).toBe('none of these');

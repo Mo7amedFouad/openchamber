@@ -1,8 +1,11 @@
 import * as vscode from 'vscode';
+import fs from 'node:fs';
 import * as os from 'os';
+import { z } from 'zod';
 import { getThemeKindName } from './theme';
 import type { ConnectionStatus } from './opencode';
 import type { WorkspaceFolderCandidate } from './workspaceResolver';
+import type { VSCodeSessionDraft } from '../../ui/src/lib/vscodeSessionEditorState';
 
 export interface WebviewHtmlOptions {
   webview: vscode.Webview;
@@ -12,10 +15,12 @@ export interface WebviewHtmlOptions {
   initialStatus: ConnectionStatus;
   cliAvailable: boolean;
   initialSessionId?: string;
-  /** A new-session editor tab that opens its draft in "Run on several models" mode. */
   initialComposer?: 'parallel';
   viewMode?: 'sidebar' | 'editor';
   panelType?: 'chat' | 'settings';
+  sessionTabs?: boolean;
+  initialDraft?: VSCodeSessionDraft;
+  editorDraftId?: string;
   devServerUrl?: string | null;
   extensionVersion?: string;
 }
@@ -43,6 +48,22 @@ const uniqueTokens = (values: Array<string | null | undefined>): string => {
   return Array.from(new Set(values.map(asCspToken).filter((value): value is string => Boolean(value)))).join(' ');
 };
 
+const viteManifestSchema = z.record(z.string(), z.object({
+  file: z.string(),
+  isEntry: z.boolean().optional(),
+}));
+
+const resolveHashedWebviewEntry = (extensionUri: vscode.Uri): vscode.Uri => {
+  const webviewRoot = vscode.Uri.joinPath(extensionUri, 'dist', 'webview');
+  const manifestPath = vscode.Uri.joinPath(webviewRoot, 'manifest.json').fsPath;
+  const manifest = viteManifestSchema.parse(JSON.parse(fs.readFileSync(manifestPath, 'utf8')));
+  const entry = Object.values(manifest).find((chunk) => chunk.isEntry);
+  if (!entry) {
+    throw new Error(`No entry in the webview build manifest: ${manifestPath}`);
+  }
+  return vscode.Uri.joinPath(webviewRoot, entry.file);
+};
+
 export const getCspBootstrapHtml = (): string => `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -64,38 +85,37 @@ export function getWebviewHtml(options: WebviewHtmlOptions): string {
     initialComposer,
     viewMode = 'sidebar',
     panelType = 'chat',
+    sessionTabs = false,
+    initialDraft,
+    editorDraftId,
     devServerUrl,
     extensionVersion = '',
   } = options;
   const workspaceFolderJson = JSON.stringify(workspaceFolder).replace(/</g, '\\u003c');
   const workspaceFoldersJson = JSON.stringify(workspaceFolders).replace(/</g, '\\u003c');
+  const initialDraftJson = JSON.stringify(initialDraft ?? null).replace(/</g, '\\u003c');
+  const initialSessionIdJson = JSON.stringify(initialSessionId ?? null).replace(/</g, '\\u003c');
 
-  const scriptPath = vscode.Uri.joinPath(extensionUri, 'dist', 'webview', 'assets', 'index.js');
-  const scriptUri = webview.asWebviewUri(scriptPath);
   const normalizedDevServerUrl = asCspToken(devServerUrl)?.replace(/\/$/, '') ?? null;
+  const prodEntryUrl = normalizedDevServerUrl
+    ? null
+    : webview.asWebviewUri(resolveHashedWebviewEntry(extensionUri)).toString();
   const devServerOrigin = toOrigin(normalizedDevServerUrl);
   const styleSrc = uniqueTokens([webview.cspSource, "'unsafe-inline'", devServerOrigin]);
   const scriptSrc = uniqueTokens([webview.cspSource, "'unsafe-inline'", "'unsafe-eval'", devServerOrigin]);
   const connectSrc = uniqueTokens(['*', 'ws:', 'wss:', 'http:', 'https:', devServerOrigin]);
   const imgSrc = uniqueTokens([webview.cspSource, 'data:', 'https:', devServerOrigin]);
   const fontSrc = uniqueTokens([webview.cspSource, 'data:', devServerOrigin]);
-  // fflate's async browser inflater creates blob-backed workers. Keep blob:
-  // scoped to worker-src so document decompression works without allowing blob scripts.
   const workerSrc = uniqueTokens([webview.cspSource, 'blob:', devServerOrigin]);
 
   const themeKind = getThemeKindName(vscode.window.activeColorTheme.kind);
 
-  // Use VS Code CSS variables for proper theme integration
-  // These variables are automatically provided by VS Code to webviews
-  //
-  // The logo markup between the brand:flat-logo markers is written by
-  // scripts/brand/generate.mjs, the same drawing as OpenChamberLogo.tsx.
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${styleSrc}; script-src ${scriptSrc}; connect-src ${connectSrc}; img-src ${imgSrc}; media-src ${imgSrc}; font-src ${fontSrc}; worker-src ${workerSrc};">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${styleSrc}; script-src ${scriptSrc}; connect-src ${connectSrc}; img-src ${imgSrc} blob:; media-src ${imgSrc}; font-src ${fontSrc}; worker-src ${workerSrc};">
   <style>
     html, body, #root { height: 100%; width: 100%; margin: 0; padding: 0; }
     body { 
@@ -188,8 +208,12 @@ export function getWebviewHtml(options: WebviewHtmlOptions): string {
       arch: "${os.arch()}",
       viewMode: "${viewMode}",
       panelType: "${panelType}",
-      initialSessionId: ${initialSessionId ? `"${initialSessionId.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"` : 'null'},
+      uriScheme: ${JSON.stringify(vscode.env.uriScheme)},
+      initialSessionId: ${initialSessionIdJson},
       initialComposer: ${initialComposer ? `"${initialComposer}"` : 'null'},
+      sessionTabs: ${sessionTabs},
+      initialDraft: ${initialDraftJson},
+      editorDraftId: ${JSON.stringify(editorDraftId ?? null)},
     };
     window.__OPENCHAMBER_HOME__ = ${workspaceFolderJson};
     // VS Code's display language. The UI bundle uses it as the default locale
@@ -285,7 +309,7 @@ export function getWebviewHtml(options: WebviewHtmlOptions): string {
     });
   </script>
   <script type="module">
-    const prodEntryUrl = ${JSON.stringify(scriptUri.toString())};
+    const prodEntryUrl = ${JSON.stringify(prodEntryUrl)};
     const devServerUrl = ${normalizedDevServerUrl ? JSON.stringify(normalizedDevServerUrl) : 'null'};
 
     const loadProductionBundle = () => {

@@ -9,8 +9,8 @@ import { useSessionGrouping } from './useSessionGrouping';
 import { useSessionSidebarSections } from './useSessionSidebarSections';
 import { buildSidebarSessionProjection } from '../list/sessionCollection';
 
-// The sidebar's group headers are memoized on the section's group objects and
-// the shared search-data map. These tests pin which inputs may replace them:
+// The sidebar's group headers are memoized on the section's group objects.
+// These tests pin which inputs may replace them:
 // a real change to one project rebuilds that project only, and an update that
 // changes nothing a project renders keeps every reference.
 
@@ -44,7 +44,7 @@ const b2 = session('b2', '/b/.wt/two');
 const c1 = session('c1', '/c');
 const sessionsByProject = new Map([['a', [a1, a2]], ['b', [b1, b2]], ['c', [c1]]]);
 const EMPTY: Session[] = [];
-const stableMaps = { worktreeMetadata: new Map(), pinnedSessionIds: new Set<string>(), gitBranches: new Map<string, string | null>(), projectRepoStatus: new Map(), projectRootBranches: new Map(), foldersMap: {} };
+const stableMaps = { worktreeMetadata: new Map(), pinnedSessionIds: new Set<string>(), gitBranches: new Map<string, string | null>(), projectRepoStatus: new Map(), projectRootBranches: new Map() };
 
 type Owners = ReadonlyMap<string, { scopeDirectory: string }>;
 type Inputs = { ranks: ReadonlyMap<string, number>; owners: Owners; sessions?: ReadonlyMap<string, Session[]> };
@@ -107,16 +107,9 @@ const Harness = ({ inputs, capture }: { inputs: Inputs; capture: (sections: Sect
     lastRepoStatus: true,
     buildGroupedSessions: grouping.buildGroupedSessions,
     getGroupingSessions: grouping.getGroupingSessions,
-    hasSessionSearchQuery: false,
-    normalizedSessionSearchQuery: '',
-    filterSessionNodesForSearch: grouping.filterSessionNodesForSearch,
-    buildGroupSearchText: grouping.buildGroupSearchText,
-    foldersMap: stableMaps.foldersMap,
-    standaloneGroups: EMPTY_GROUPS,
   }));
   return null;
 };
-const EMPTY_GROUPS: never[] = [];
 
 const worktreeLabels = (sections: Sections, projectId: string): string[] => (
   sections.projectSections.find((section) => section.project.id === projectId)?.groups
@@ -163,7 +156,7 @@ describe('sidebar project sections keep references across unrelated updates', ()
     void dom.happyDOM.close();
   });
 
-  test('a rebuilt ownership map with the same scopes keeps every section and the search map', async () => {
+  test('a rebuilt ownership map with the same scopes keeps every section and its flat copy', async () => {
     await render({ ranks: new Map(), owners: ownersFor(defaultScopes) });
     const before = current();
 
@@ -171,7 +164,8 @@ describe('sidebar project sections keep references across unrelated updates', ()
 
     expect(section('a')).toBe(before.projectSections[0]);
     expect(section('b')).toBe(before.projectSections[1]);
-    expect(current().groupSearchDataByGroup).toBe(before.groupSearchDataByGroup);
+    expect(current().flatSectionsForRender[0]).toBe(before.flatSectionsForRender[0]);
+    expect(current().flatSectionsForRender[1]).toBe(before.flatSectionsForRender[1]);
   });
 
   test('a session that changes scope regroups it', async () => {
@@ -197,7 +191,8 @@ describe('sidebar project sections keep references across unrelated updates', ()
 
     expect(worktreeLabels(current(), 'a')).toEqual(['two', 'one']);
     expect(section('b')).toBe(sectionB);
-    expect(current().groupSearchDataByGroup).toBe(before.groupSearchDataByGroup);
+    expect(current().flatSectionsForRender[0]).not.toBe(before.flatSectionsForRender[0]);
+    expect(current().flatSectionsForRender[1]).toBe(before.flatSectionsForRender[1]);
   });
 
   test('a same-ID descendant update rebuilds its parent project tree', async () => {
@@ -239,10 +234,57 @@ describe('sidebar project sections keep references across unrelated updates', ()
     expect(childIds()).toEqual(['b2', 'b1']);
   });
 
+  test('a review that turns active rises above an older subagent under its origin', async () => {
+    // Project c has no worktrees, so a rank change alone does not rebuild its section.
+    const origin = session('rise-origin', '/c');
+    const review = {
+      ...session('rise-review', '/c'),
+      metadata: { openchamber: { kind: 'review', originalSessionID: 'rise-origin' } },
+      time: { created: 1, updated: 2 },
+    };
+    const subagent = { ...session('rise-subagent', '/c'), parentID: 'rise-origin', time: { created: 1, updated: 3 } };
+    const sessions = new Map([['c', [origin, review, subagent]]]);
+    const owners = ownersFor({ 'rise-origin': '/c', 'rise-review': '/c', 'rise-subagent': '/c' });
+    const childIds = () => section('c')?.groups.flatMap((group) => group.sessions)
+      .find((node) => node.session.id === 'rise-origin')?.children.map((node) => node.session.id);
+
+    await render({ ranks: new Map(), owners, sessions });
+    expect(childIds()).toEqual(['rise-subagent', 'rise-review']);
+
+    await render({ ranks: new Map([['rise-review', 10]]), owners, sessions });
+
+    expect(childIds()).toEqual(['rise-review', 'rise-subagent']);
+  });
+
+  test('a promoted /btw session that turns active rises above an older subagent under its origin', async () => {
+    // Project c has no worktrees, so a rank change alone does not rebuild its section.
+    const origin = session('rise-btw-origin', '/c');
+    const btw = {
+      ...session('rise-btw', '/c'),
+      fork: { sessionID: 'rise-btw-origin', boundary: { type: 'through' as const, messageID: 'message' } },
+      metadata: { openchamber: { btwPromoted: true } },
+      time: { created: 1, updated: 2 },
+    };
+    const subagent = { ...session('rise-btw-subagent', '/c'), parentID: 'rise-btw-origin', time: { created: 1, updated: 3 } };
+    const sessions = new Map([['c', [origin, btw, subagent]]]);
+    const owners = ownersFor({ 'rise-btw-origin': '/c', 'rise-btw': '/c', 'rise-btw-subagent': '/c' });
+    const childIds = () => section('c')?.groups.flatMap((group) => group.sessions)
+      .find((node) => node.session.id === 'rise-btw-origin')?.children.map((node) => node.session.id);
+
+    await render({ ranks: new Map(), owners, sessions });
+    expect(childIds()).toEqual(['rise-btw-subagent', 'rise-btw']);
+
+    await render({ ranks: new Map([['rise-btw', 10]]), owners, sessions });
+
+    expect(childIds()).toEqual(['rise-btw', 'rise-btw-subagent']);
+  });
+
   test('a foreign child arriving after a newer review invalidates only affected project trees', async () => {
     const review = {
       ...session('review', a1.directory),
       metadata: { openchamber: { kind: 'review', originalSessionID: 'a1' } },
+      // Mixed children sort together by last activity, newest first.
+      time: { created: 1, updated: 2 },
     };
     const owners = ownersFor({ ...defaultScopes, review: a1.directory });
     const ranks = new Map([['review', 10], ['a1', 5]]);

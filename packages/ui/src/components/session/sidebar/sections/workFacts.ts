@@ -1,19 +1,15 @@
 import { z } from 'zod';
 import type { Session } from '@/lib/opencode/model';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { getLinkedIssues, isLinkedChange } from '@/lib/linkedIssues';
 import { getSessionGoal } from '@/lib/sessionGoalMetadata';
+import { isLeadSession } from '@/lib/sessionLead';
 import { getSessionPinList } from '@/lib/sessionPins';
 import { getSessionWork, isDoneSuggested } from '@/lib/sessionWorkMetadata';
 import { DEFAULT_PIN_LIST, type SidebarWorkFacts } from '@/lib/sidebarSections';
 import type { SessionNode } from '../types';
 import { findWorkFolderId, type SidebarFolderMembership, type SidebarWorkRef } from '../works/sidebarWorks';
 
-/**
- * What the user's sections ask of the live state, read only while a shown
- * section filters on it: sessions with an open turn, background work included,
- * sessions with a permission, a question or a page waiting on the user, and
- * top-level sessions whose ended turn is unread or whose last turn failed.
- */
 export type SidebarLiveFacts = {
   activeIds: ReadonlySet<string>;
   blockingIds: ReadonlySet<string>;
@@ -21,18 +17,12 @@ export type SidebarLiveFacts = {
   failedIds: ReadonlySet<string>;
 };
 
-/** A session a scheduled task started (`scheduled-tasks/runtime.js` marks it so at creation). */
 const scheduledRunSchema = z.object({ openchamber: z.object({ kind: z.literal('scheduled') }) });
 
-/**
- * What one session's own record says, read once per record: a session update
- * arrives as a new record, so an unchanged session is never parsed again
- * however often the sections are worked out (each parse costs about 1 µs, and
- * a sidebar holds thousands of sessions).
- */
 type SessionRecordFacts = {
   work: 'open' | 'done' | null;
   looksDone: boolean;
+  lead: boolean;
   scheduled: boolean;
   pin: string | null;
   openGoal: boolean;
@@ -51,6 +41,7 @@ const recordFacts = (session: Session): SessionRecordFacts => {
   const facts: SessionRecordFacts = {
     work: getSessionWork(session)?.state ?? null,
     looksDone: isDoneSuggested(session),
+    lead: isLeadSession(session),
     scheduled: scheduledRunSchema.safeParse(session.metadata).success,
     pin: getSessionPinList(session),
     openGoal: goal !== null && goal.status !== 'complete',
@@ -62,7 +53,6 @@ const recordFacts = (session: Session): SessionRecordFacts => {
   return facts;
 };
 
-/** Sessions a project plan was sent to, read only while a shown section asks for plans. */
 type SidebarPlanFacts = ReadonlySet<string>;
 
 export const EMPTY_SIDEBAR_LIVE_FACTS: SidebarLiveFacts = {
@@ -75,11 +65,12 @@ type FactsContext = {
   runKeyBySessionId: ReadonlyMap<string, string>;
   live: SidebarLiveFacts;
   planSessionIds: SidebarPlanFacts;
-  /** The root folder holding each session and worktree, by folder member id. */
+  planKnownProjectIds?: ReadonlySet<string>;
+  machinePlans?: ReadonlyMap<string, { nodeId: string; sessionIds: ReadonlySet<string> }>;
   folderByMember: ReadonlyMap<string, SidebarFolderMembership>;
+  doneHintEnabled: boolean;
 };
 
-/** Every session of a work, the subagents included, and its top-level ones. */
 const collectWorkSessions = (ref: SidebarWorkRef, context: FactsContext) => {
   const all: Session[] = [];
   if (ref.kind === 'group') {
@@ -99,10 +90,9 @@ const collectWorkSessions = (ref: SidebarWorkRef, context: FactsContext) => {
       if (!session || seen.has(session.id)) continue;
       seen.add(session.id);
       all.push(session);
-      stack.push(...(context.childrenMap.get(session.id) ?? []));
+      for (const child of context.childrenMap.get(session.id) ?? []) stack.push(child);
     }
   }
-  // A subagent's own state never counts for the work, as in In work.
   return { all, top: all.filter((session) => !session.parentID) };
 };
 
@@ -110,31 +100,46 @@ export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext
   const { all, top } = collectWorkSessions(ref, context);
   const worktree = ref.kind === 'group' ? ref.group.worktree : null;
   const root = ref.kind === 'session' ? context.sessionById.get(ref.rootSessionId) ?? null : null;
+  const machinePlan = ref.projectId === null ? undefined : context.machinePlans?.get(ref.projectId);
+  const workNode = nodeIdOfLocation(root?.directory ?? (ref.kind === 'group' ? ref.group.directory : null));
+  const hasPlan = all.some((session) => {
+    const nodeId = nodeIdOfLocation(session.directory);
+    return nodeId === null ? context.planSessionIds.has(session.id)
+      : machinePlan?.nodeId === nodeId && machinePlan.sessionIds.has(session.id);
+  });
+  const planKnown = ref.projectId !== null && (workNode === null
+    ? context.planKnownProjectIds?.has(ref.projectId) === true
+    : machinePlan?.nodeId === workNode);
   const topFacts = top.map(recordFacts);
   const inWork = topFacts.some((facts) => facts.work === 'open');
   let kind: SidebarWorkFacts['kind'] = 'session';
   if (ref.kind === 'group') kind = ref.group.space ? 'space' : 'worktree';
   else if (context.runKeyBySessionId.has(ref.rootSessionId)) kind = 'run';
-  let pin: string | null = null;
-  if (ref.kind === 'group') pin = worktree?.pinnedAt !== undefined ? worktree.pinList ?? DEFAULT_PIN_LIST : null;
-  else pin = root ? recordFacts(root).pin : null;
+  const pins = new Set<string>();
+  if (worktree?.pinnedAt !== undefined) pins.add(worktree.pinList ?? DEFAULT_PIN_LIST);
+  const pinnedRecords = ref.kind === 'group' ? topFacts : [root].flatMap((session) => (session ? [recordFacts(session)] : []));
+  for (const facts of pinnedRecords) {
+    if (facts.pin !== null) pins.add(facts.pin);
+  }
   return {
     kind,
+    lead: topFacts.some((facts) => facts.lead),
     scheduled: topFacts.some((facts) => facts.scheduled),
     projectId: ref.projectId,
     folderId: findWorkFolderId(ref, context.folderByMember),
-    pin,
+    pins: [...pins],
     inWork,
     done: !inWork && topFacts.some((facts) => facts.work === 'done'),
     running: all.some((session) => context.live.activeIds.has(session.id)),
     needsAnswer: all.some((session) => context.live.blockingIds.has(session.id)),
     unread: top.some((session) => context.live.unreadIds.has(session.id)),
     failed: top.some((session) => context.live.failedIds.has(session.id)),
-    looksDone: topFacts.some((facts) => facts.looksDone),
+    looksDone: context.doneHintEnabled && topFacts.some((facts) => facts.looksDone),
     hasPr: worktree?.kind === 'pr' || topFacts.some((facts) => facts.hasChange),
     hasIssue: topFacts.some((facts) => facts.hasIssue),
     hasTrackerItem: topFacts.some((facts) => facts.hasTrackerItem),
-    hasPlan: all.some((session) => context.planSessionIds.has(session.id)),
+    hasPlan,
+    planKnown: planKnown && all.every((session) => nodeIdOfLocation(session.directory) === workNode),
     hasGoal: topFacts.some((facts) => facts.openGoal),
     lastActivityAt: all.reduce((latest, session) => Math.max(latest, session.time.updated), 0),
     texts: [

@@ -17,9 +17,28 @@ Eine Worktree-Sitzung läuft in einer eigenen ausgecheckten Kopie deines Repos a
 3. Prüfe **Based on** (der Branch, von dem ein neuer Branch ausgeht, standardmäßig der Standard-Branch des Remotes, etwa `origin/main`) und **Folder name**; ändere sie nur, wenn es nötig ist.
 4. Erstelle ihn. Hat das Projekt Setup-Befehle, laufen sie direkt danach.
 
-OpenChamber legt den Branch an, richtet den Ordner ein und öffnet dort eine neue Sitzung, bereit für deine erste Nachricht. Du kannst auch direkt von einer [todo](/notes-todos-plans/) oder einem [Issue oder Pull Request](/github/) aus damit beginnen.
+OpenChamber legt den Branch an, richtet den Ordner ein und öffnet dort eine neue Sitzung, bereit für deine erste Nachricht. Du kannst auch direkt von einer [todo](/de/notes-todos-plans/) oder einem [Issue oder Pull Request](/de/github/) aus damit beginnen.
 
 Ohne Rückfragen geht es mit **Schneller Worktree** im selben Branch-Menü: OpenChamber gibt dem Branch einen vorläufigen Namen und richtet die neue Sitzung darauf aus. Sobald der Agent der Aufgabe einen Namen gibt, benennt er auch den Branch danach um, etwa in `fix/login-timeout`, solange der Branch noch nicht gepusht wurde.
+
+## Worktrees mit deinem eigenen Tool erstellen
+
+Jeder neue Worktree ist ein frischer Checkout, deshalb kann ein großes Projekt minutenlang Abhängigkeiten installieren, bevor irgendetwas läuft. Ein Copy-on-Write-Tool legt den Worktree stattdessen als Klon eines Checkouts an, den du schon hast: `node_modules`, `.venv` und Build-Ausgaben kommen mit und belegen keinen zusätzlichen Speicherplatz, bis sie sich ändern.
+
+Um so ein Tool zu nutzen, öffne die Einstellungen des Projekts, geh zu **Worktrees** und trag den Befehl deines Tools unter **Worktree-Erstellung** ein. OpenChamber legt zuerst den Branch an und führt den Befehl dann im Projektstammverzeichnis mit zwei Umgebungsvariablen aus:
+
+- `$WORKTREE_PATH` ist der Ordner, in dem der Worktree entstehen soll. Er existiert noch nicht.
+- `$WORKTREE_BRANCH` ist der Branch, der dort ausgecheckt wird. Er existiert bereits.
+
+Dieser Befehl tut genau das, was OpenChamber ohne eigenen Befehl tut; setz den Befehl deines Tools an die Stelle von `git worktree add`:
+
+```bash
+git worktree add "$WORKTREE_PATH" "$WORKTREE_BRANCH"
+```
+
+Danach erscheint der Worktree wie jeder andere in der Seitenleiste, und die Setup-Befehle des Projekts laufen darin. Legt das Tool den Checkout woanders ab und hinterlässt unter `$WORKTREE_PATH` einen Link, arbeitet OpenChamber im echten Ordner. Schlägt der Befehl fehl, zeigt OpenChamber seine Ausgabe und löscht den Branch, den es angelegt hat. Den Worktree später zu löschen klappt auch dann, wenn das Tool ihn gesperrt hat.
+
+Der Befehl gilt nur für dich: Er wird nicht im Repository gespeichert, also bleibt es für Teammitglieder ohne das Tool bei der üblichen Erstellung. Lass das Feld leer, um zu git zurückzukehren. Worktrees für einen Pull Request aus dem Fork von jemand anderem verwenden immer git.
 
 ## In der Seitenleiste
 
@@ -31,7 +50,9 @@ Ein Worktree ist eine Zeile in der Seitenleiste, darunter alle Sitzungen darin. 
 
 ## Die Arbeit zurückbringen
 
-Wenn die Arbeit gut ist, verwende **Integrate** in der Git-Ansicht, um die Commits des Worktrees auf einen anderen Branch (etwa `main`) zu übertragen. Wenn ein Konflikt auftritt, kannst du den Konflikt dem Agenten zur Lösung geben.
+Wenn die Arbeit gut ist, verwende **Commits erneut integrieren** in der Git-Ansicht, um die Commits des Worktrees auf einen anderen Branch (etwa `main`) zu übertragen. Wenn ein Konflikt auftritt, kannst du den Konflikt dem Agenten zur Lösung geben.
+
+Um eine Worktree-Sitzung auf einem anderen Rechner fortzusetzen, [verschiebe die Sitzung](/de/move-session-to-machine/).
 
 ## Aufräumen
 
@@ -45,9 +66,9 @@ Um einen Worktree endgültig loszuwerden, lösche ihn über sein Menü oder lös
 
 ## Wenn etwas seltsam aussieht
 
-Ein Worktree braucht möglicherweise Aufmerksamkeit, wenn sein Ordner fehlt, sein Branch in einem detached-Zustand ist oder ein Merge oder Rebase noch nicht abgeschlossen wurde. OpenChamber markiert das, damit du es beheben kannst — siehe [Worktrees & Git](/troubleshooting/worktrees-git/).
+Ein Worktree braucht möglicherweise Aufmerksamkeit, wenn sein Ordner fehlt, sein Branch in einem detached-Zustand ist oder ein Merge oder Rebase noch nicht abgeschlossen wurde. OpenChamber markiert das, damit du es beheben kannst — siehe [Worktrees & Git](/de/troubleshooting/worktrees-git/).
 
 ## Verwandt
 
-- [Multi-run](/multi-run/) — viele Worktree-Sitzungen gleichzeitig starten
-- [Git-Workflows](/git/) — von innen in OpenChamber committen und integrieren
+- [Multi-run](/de/multi-run/) — viele Worktree-Sitzungen gleichzeitig starten
+- [Git-Workflows](/de/git/) — von innen in OpenChamber committen und integrieren

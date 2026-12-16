@@ -7,50 +7,39 @@ type ConfirmRequest = {
   title: string;
   message: string;
   action: string;
-  /** Label for declining, when declining still goes on without the action; defaults to Cancel. */
   decline?: string;
-  /** The action discards something; its button reads as destructive. */
   destructive?: boolean;
 };
 
-/**
- * A yes-or-no question asked in the product's own dialog.
- *
- * Native `window.confirm` sits outside the page's focus tree: on Windows it can
- * leave Electron's renderer unable to accept text, and in a webview it does
- * not open at all. `confirm` resolves `true` for the action, `false` for cancel
- * or dismissal, and `false` when the owner unmounts while the question is
- * open, so a caller never waits on an answer nobody can give.
- */
 export function useConfirmDialog() {
   const { t } = useI18n();
   const [request, setRequest] = React.useState<ConfirmRequest | null>(null);
-  const pending = React.useRef<((choice: boolean) => void) | null>(null);
+  const pending = React.useRef<((choice: boolean | null) => void) | null>(null);
 
   React.useEffect(() => () => {
     const resolve = pending.current;
     pending.current = null;
-    resolve?.(false);
+    resolve?.(null);
   }, []);
 
-  const settle = React.useCallback((choice: boolean) => {
+  const settle = React.useCallback((choice: boolean | null) => {
     const resolve = pending.current;
     pending.current = null;
     setRequest(null);
     resolve?.(choice);
   }, []);
 
-  const confirm = React.useCallback((next: ConfirmRequest): Promise<boolean> => {
-    // A second question while one is open answers the first with "no" first.
-    pending.current?.(false);
+  const choose = React.useCallback((next: ConfirmRequest): Promise<boolean | null> => {
+    pending.current?.(null);
     return new Promise((resolve) => {
       pending.current = resolve;
       setRequest(next);
     });
   }, []);
+  const confirm = React.useCallback(async (next: ConfirmRequest) => await choose(next) === true, [choose]);
 
   const dialog = (
-    <Dialog open={request !== null} onOpenChange={(open) => { if (!open) settle(false); }}>
+    <Dialog open={request !== null} onOpenChange={(open) => { if (!open) settle(null); }}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{request?.title}</DialogTitle>
@@ -64,5 +53,5 @@ export function useConfirmDialog() {
     </Dialog>
   );
 
-  return { confirm, dialog };
+  return { confirm, choose, dialog };
 }

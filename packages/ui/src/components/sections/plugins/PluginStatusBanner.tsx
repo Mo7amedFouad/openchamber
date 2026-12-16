@@ -4,17 +4,15 @@ import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
 import { Spinner } from '@/components/ui/spinner';
 import { useI18n } from '@/lib/i18n';
-import { usePluginsStore } from '@/stores/usePluginsStore';
+import { usePluginStore as usePluginsStore } from '@/hooks/usePluginPageStore';
 import type { PluginRuntimeTarget } from './pluginLoadState';
 import { usePluginPackageUpdate, usePluginRuntimeStatus } from './usePluginRuntimeStatus';
 
 interface PluginStatusBannerProps {
   target: PluginRuntimeTarget | null;
-  /** How the plugin is named in toasts. */
   name: string;
 }
 
-/** What OpenCode reports for the selected plugin, plus the update OpenCode can install for it. */
 export const PluginStatusBanner: React.FC<PluginStatusBannerProps> = ({ target, name }) => {
   const { t } = useI18n();
   const status = usePluginRuntimeStatus(target);

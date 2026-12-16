@@ -8,7 +8,7 @@ import { installHookTestDom } from '../test-utils/testDom';
 import { useProjectRepoStatus } from './useProjectRepoStatus';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
-type Project = { id: string; path: string; normalizedPath: string; sidebarCollapsed?: boolean };
+type Project = { id: string; path: string; normalizedPath: string; sidebarCollapsed?: boolean; online?: boolean };
 
 // SAFETY: the hook only passes `git` through to the store's `ensureStatus`, which these tests replace.
 const runtimeAPIs = { git: {} } as RuntimeAPIs;
@@ -120,17 +120,25 @@ describe('useProjectRepoStatus', () => {
     expect(events).toEqual(['prefetch:/a,/b', 'read:/a', 'read:/b', 'prefetch:/c', 'read:/c']);
   });
 
-  test('a prefetch spanning an instance round trip cannot start per-project reads', async () => {
+  test('a held prefetch does not hold per-project reads or restart them after a runtime switch', async () => {
     switchRuntimeEndpoint({ apiBaseUrl: 'http://local.test', runtimeKey: 'local' });
     let release = () => {};
     const held = new Promise<void>(resolve => { release = resolve; });
     const batchingAPIs = { ...runtimeAPIs, git: { ...runtimeAPIs.git, prefetchProjectStatuses: () => held } };
     await render([project('a'), project('b')], true, batchingAPIs);
-    expect(reads).toEqual([]);
+    expect(reads).toEqual(['/a', '/b']);
     switchRuntimeEndpoint({ apiBaseUrl: 'http://remote.test', runtimeKey: 'remote' });
     switchRuntimeEndpoint({ apiBaseUrl: 'http://local.test', runtimeKey: 'local' });
     await act(async () => { release(); await held; });
-    expect(reads).toEqual([]);
+    expect(reads).toEqual(['/a', '/b']);
+  });
+
+  test("a machine's project is read once its machine is back, and not while it is off", async () => {
+    await render([project('a'), project('notes', { online: false })]);
+    expect(reads).toEqual(['/a']);
+
+    await render([project('a'), project('notes', { online: true })]);
+    expect(reads).toEqual(['/a', '/notes']);
   });
 
   test('a failed read is retried on the next list change; a removed and re-added project is read again', async () => {

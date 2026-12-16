@@ -88,6 +88,124 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe('an extension provider', () => {
+  describe('service-owned login', () => {
+    const serviceDescriptor = () => buildExtensionDescriptor({ guestId: 'forge', guest, contribution: {
+      ...contribution, token: undefined, login: { kind: 'service', hint: 'Run forge auth login on the server' },
+    } });
+    const accountId = `${INSTANCE}#cli:7`;
+
+    it('rechecks a tokenless CLI account for status and reads, without storing it or granting forge access', async () => {
+      setup(serviceDescriptor());
+      service = async (request, forge) => {
+        expect(await forge()).toMatchObject({ status: 403, body: { error: { code: 'METHOD_NOT_ALLOWED' } } });
+        if (request.method === 'auth.status') return ok({ user: request.session.instance === INSTANCE ? USER : null });
+        return ok({ project, headSha: SHA, headBranch: 'feature', headOwner: 'mona' });
+      };
+      expect(await provider.auth.status({ instance: INSTANCE })).toMatchObject({
+        connected: true, accounts: [{ id: accountId, current: true, source: 'cli', user: USER }],
+      });
+      const session = await provider.auth.resolveAccount({ instance: INSTANCE, accountId });
+      expect(session).toMatchObject({ persisted: false, secretKind: 'cli', providerUserId: `${INSTANCE}#7` });
+      expect(await provider.resources.readChangeRequestHead({ session, ...readInput({ number: 2 }) })).toMatchObject({ headSha: SHA });
+      expect(calls.at(-1)).toMatchObject({ session: { instance: INSTANCE, user: USER } });
+      expect(await provider.auth.status({ instance: 'https://other.example' })).toMatchObject({ connected: false, accounts: [] });
+      await provider.auth.status({ instance: INSTANCE });
+      expect(calls.filter((call) => call.method === 'auth.status')).toHaveLength(4);
+      expect(calls.some((call) => call.method === 'auth.verify')).toBe(false);
+      expect(await provider.transport.readCredential({ instance: INSTANCE, credentialId: accountId })).toBeNull();
+      expect((await store.readInstance(INSTANCE)).accounts).toEqual([]);
+      expect(fs.existsSync(path.join(dir, 'source-control-auth.json'))).toBe(false);
+      expect(forgeHeaders).toEqual([]);
+    });
+
+    it('keeps an unknown login distinct from a signed-out or changed identity', async () => {
+      setup(serviceDescriptor());
+      service = async () => ok({ user: USER });
+      await provider.auth.status({ instance: INSTANCE });
+      service = async () => fail({ message: 'CLI could not answer', status: 503 });
+      await expect(provider.auth.status({ instance: INSTANCE })).rejects.toMatchObject({ status: 503 });
+      await expect(provider.auth.resolveAccount({ instance: INSTANCE, accountId })).rejects.toMatchObject({ status: 503 });
+      expect(invalidated).not.toHaveBeenCalled();
+      service = async () => ok({ user: null });
+      expect(await provider.auth.status({ instance: INSTANCE })).toMatchObject({ status: 'disconnected', accounts: [] });
+      expect(invalidated).not.toHaveBeenCalled();
+      service = async () => ok({ user: { id: 8, login: 'bob' } });
+      await expect(provider.auth.resolveAccount({ instance: INSTANCE, accountId })).rejects.toMatchObject({ status: 401 });
+      expect(invalidated).toHaveBeenCalledWith({ provider: 'ext-forge', instance: INSTANCE, accountId });
+    });
+
+    it('compares numeric and string IDs as strings while preserving significant whitespace', async () => {
+      setup(serviceDescriptor());
+      let user = USER;
+      service = async (request) => request.method === 'auth.status' ? ok({ user }) : ok({ user: request.session.user });
+      await provider.auth.resolveAccount({ instance: INSTANCE, accountId });
+      user = { ...USER, id: '7' };
+      const same = await provider.auth.resolveAccount({ instance: INSTANCE, accountId });
+      expect(await provider.resources.getIssue({ session: same, ...readInput({ number: 1 }) })).toEqual({ user });
+      expect(invalidated).not.toHaveBeenCalled();
+      user = { ...USER, id: ' 007 ' };
+      const distinct = `${INSTANCE}#cli: 007 `;
+      expect((await provider.auth.status({ instance: INSTANCE })).accounts[0].id).toBe(distinct);
+      const session = await provider.auth.resolveAccount({ instance: INSTANCE, accountId: distinct });
+      expect(await provider.resources.getIssue({ session, ...readInput({ number: 1 }) })).toEqual({ user });
+    });
+
+    it('accepts ACCOUNT_CHANGED only from a tokenless acting account and never trusts an unobserved 401', async () => {
+      setup(serviceDescriptor());
+      service = async () => ok({ user: USER });
+      const session = await provider.auth.resolveAccount({ instance: INSTANCE, accountId });
+      service = async () => fail({ message: 'The CLI account changed', code: 'ACCOUNT_CHANGED', status: 409 });
+      await expect(provider.resources.getIssue({ session, ...readInput({ number: 1 }) })).rejects.toMatchObject({
+        status: 401, code: 'ACCOUNT_CHANGED', sourceControlPersistedAccount: false,
+        sourceControlIdentity: { provider: 'ext-forge', instance: INSTANCE, accountId },
+      });
+      service = async () => fail({ message: 'unauthorized', status: 401 });
+      await expect(provider.resources.getIssue({ session, ...readInput({ number: 1 }) })).rejects.toMatchObject({ code: 'MALFORMED_PROVIDER_RESPONSE' });
+    });
+
+    it('does not infer that an unobserved CLI mutation failed before it wrote', async () => {
+      setup(serviceDescriptor());
+      service = async () => ok({ user: USER });
+      const session = await provider.auth.resolveAccount({ instance: INSTANCE, accountId });
+      service = async () => { throw new GuestServiceError('no answer', 'REQUEST_FAILED'); };
+      const error = await provider.mutations.perform({ session, route: '/issues/comment', kind: 'issue-comment', input: {}, resolved: {} })
+        .catch((caught) => caught);
+      expect(provider.mutations.classifyError(error)).toBe('outcome-unknown');
+    });
+
+    it('never falls back to a stored PAT when the selected service login is unknown', async () => {
+      const descriptor = buildExtensionDescriptor({ guestId: 'forge', guest, contribution: {
+        ...contribution, login: { kind: 'service', hint: 'Run forge auth login' },
+      } });
+      setup(descriptor);
+      await connect();
+      service = async () => ok({ user: USER });
+      await provider.auth.activate({ instance: INSTANCE, accountId });
+      service = async () => { throw new GuestServiceError('CLI timed out', 'REQUEST_FAILED'); };
+      await expect(provider.auth.readCurrentAccountId({ instance: INSTANCE })).rejects.toMatchObject({ kind: 'unreachable' });
+      expect((await store.readInstance(INSTANCE)).accounts[0].status).toBe('valid');
+      expect((await store.readInstance(INSTANCE)).cliActive).toBe(true);
+      expect(invalidated).not.toHaveBeenCalled();
+    });
+
+    it('leaves old PAT bytes intact but stops using them after an update to login-only', async () => {
+      const oldSession = await connect();
+      const file = path.join(dir, 'source-control-auth.json');
+      const bytes = fs.readFileSync(file, 'utf8');
+      provider = createExtensionProvider({
+        descriptor: serviceDescriptor(), guest, store, events, handles, persistPath: path.join(dir, 'extensions.json'),
+        currentGuest: async () => currentRow, reconcile,
+        proxy: async () => ({ status: 200, body: JSON.stringify(ok({ user: USER })) }),
+      });
+      expect((await provider.auth.status({ instance: INSTANCE })).accounts).toMatchObject([{ source: 'cli' }]);
+      expect(await provider.auth.accounts({ instance: INSTANCE })).toHaveLength(1);
+      expect(await provider.auth.listConnectedAccounts()).toEqual([]);
+      await expect(provider.auth.resolveAccount({ instance: INSTANCE, accountId: oldSession.accountId })).rejects.toMatchObject({ status: 401 });
+      expect(await provider.transport.readCredential({ instance: INSTANCE, credentialId: oldSession.accountId })).toBeNull();
+      expect(fs.readFileSync(file, 'utf8')).toBe(bytes);
+    });
+  });
+
   it('signs in through auth.verify with a handle that carries the token, never the token itself', async () => {
     const session = await connect();
     expect(session).toMatchObject({ instance: INSTANCE, providerUserId: `${INSTANCE}#7`, secretKind: 'pat' });
@@ -108,6 +226,27 @@ describe('an extension provider', () => {
       method: 'listIssues', session: { instance: INSTANCE, user: USER }, input: { directory: '/repo', remote: 'origin', page: 1 },
     });
     expect(calls.at(-1).input).not.toHaveProperty('session');
+  });
+
+  it('tells the service which people a picker asks for, and nothing more than reviewers by default', async () => {
+    const session = await connect();
+    service = async ({ input }) => ok(input.role === 'assignee' ? [USER] : []);
+    await expect(provider.resources.listReviewerCandidates({ session, ...readInput({ project, role: 'assignee' }) })).resolves.toEqual([USER]);
+    await expect(provider.resources.listReviewerCandidates({ session, ...readInput({ project }) })).resolves.toEqual([]);
+    expect(calls.at(-1).input).not.toHaveProperty('role');
+  });
+
+  it('keeps an issue and a change request when one of their cross-references is malformed', async () => {
+    const session = await connect();
+    const link = { kind: 'issue', number: 5, url: 'https://forge.example/mona/teapot/issues/5', createdAt: '2026-11-12T16:47:27Z' };
+    const references = [{ ...link, kind: 'discussion' }, { ...link, url: 'javascript:alert(1)' }, link];
+    service = async () => ok({ number: 1, title: 'Teapot', references });
+    await expect(provider.resources.getIssue({ session, ...readInput({ number: 1, includeReferences: true }) }))
+      .resolves.toEqual({ number: 1, title: 'Teapot', references: [link] });
+    expect(calls.at(-1).input).toMatchObject({ includeReferences: true });
+    service = async () => ok({ changeRequest: { number: 2 }, references: references.slice(0, 2) });
+    await expect(provider.resources.changeRequestContext({ session, ...readInput({ number: 2, includeReferences: true }) }))
+      .resolves.toEqual({ changeRequest: { number: 2 } });
   });
 
   it.each([
@@ -225,6 +364,38 @@ describe('an extension provider', () => {
       await expect(provider.mutations.resolveTarget({
         session, context, kind: 'change-request-merge', input: {}, replayOf: { target: { ...target, headSha: 'c'.repeat(40) } },
       })).rejects.toMatchObject({ status: 409, code: 'SOURCE_CONTROL_MUTATION_CONFLICT' });
+    });
+  });
+
+  describe('branch writes', () => {
+    const context = {
+      provider: 'ext-forge', instance: INSTANCE, repositoryId: 'r', bindingRevision: 1, primaryRemote: 'origin',
+      directory: '/repo', target: { project: { owner: 'mona', name: 'teapot' }, number: 2 },
+    };
+    const target = { repositoryId: 'r', bindingRevision: 1, primaryRemote: 'origin', project, number: 2, head: 'feature', base: 'main', headSha: SHA };
+    const declaring = (features) => buildExtensionDescriptor({ guestId: 'forge', guest, contribution: {
+      ...contribution, presentation: { ...contribution.presentation, features: { ...contribution.presentation?.features, ...features } },
+    } });
+
+    it('has no base, update-branch or rebase route unless the manifest declares it', () => {
+      expect(provider.mutations.routes).not.toContain('/pr/base');
+      expect(provider.mutations.routes).not.toContain('/pr/update-branch');
+      expect(provider.mutations.routes).not.toContain('/pr/rebase');
+      setup(declaring({ baseChange: true, updateBranch: true, rebase: true }));
+      expect(provider.mutations.routes).toEqual(expect.arrayContaining(['/pr/base', '/pr/update-branch', '/pr/rebase']));
+    });
+
+    it('refuses a head that moved since the reader saw it before the write is forwarded', async () => {
+      setup(declaring({ updateBranch: true }));
+      const session = await connect();
+      service = async () => ok({ providerTarget: {}, target: { ...target, headSha: 'c'.repeat(40) } });
+      await expect(provider.mutations.resolveTarget({ session, context, kind: 'change-request-update-branch', input: { expectedHeadSha: SHA } }))
+        .rejects.toMatchObject({ status: 409, code: 'SOURCE_CONTROL_MUTATION_TARGET_MISMATCH' });
+      expect(calls.map((call) => call.method)).not.toContain('mutation.perform');
+
+      service = async () => ok({ providerTarget: {}, target });
+      await expect(provider.mutations.resolveTarget({ session, context, kind: 'change-request-update-branch', input: { expectedHeadSha: SHA } }))
+        .resolves.toMatchObject({ target });
     });
   });
 

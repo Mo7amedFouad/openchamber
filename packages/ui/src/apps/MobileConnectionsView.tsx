@@ -8,20 +8,27 @@ import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { useI18n } from '@/lib/i18n';
+import type { PairingConnectionPayload } from '@/lib/connectionPayload';
+import { mobileConnectLinkRefusalKey } from '@/lib/connectLinkHeadersConfirm';
 import { isRelayModeActive } from '@/lib/relay/runtime-tunnel';
 import { cn } from '@/lib/utils';
 
 import { MobileConnectionDebugPanel } from './MobileConnectionDebugPanel';
+import { MobileMachines } from './MobileMachineList';
 import { MobileConnectionHeaders } from './MobileConnectionHeaders';
+import { MobileConnectionHeartbeat } from './MobileConnectionHeartbeat';
+import type { PhoneConnectTarget } from './mobileHubMachine';
 import { useDebugPanelLongPress } from './mobileConnectionDebug';
 import { mobileConnectionInputClass, mobileInputKeyboardProps } from './mobileConnectionUi';
 import {
   connectionDisplayUrl,
   isActiveRuntimeConnection,
   loadMobileConnectionHeaders,
+  pushServerIdOf,
   useMobileConnection,
   type MobileSavedConnection,
 } from './mobileConnections';
+import { forgetPushTokenForConnection } from './mobilePushTokens';
 import { isQrScanSupported, parseConnectionPayload, scanConnectionQr } from './mobileQrScan';
 import { MobileQrConnectionLoading, MobileQrScannerOverlay } from './MobileQrScannerOverlay';
 import { buildMobileHeaderValues, createMobileHeaderDrafts, type MobileHeaderDraft } from './mobileRequestHeaders';
@@ -32,9 +39,7 @@ export type MobileConnectionNotice = {
 };
 
 type Props =
-  /** The app's first screen: nothing is connected yet, a new address connects at once. */
   | { mode: 'welcome'; onConnected: () => void; notice?: MobileConnectionNotice | null }
-  /** Inside the app: one instance is live, a new address is saved for later. */
   | { mode: 'instances'; onConnected: () => void; onActiveConnectionDeleted: () => void };
 
 type FormTarget = { kind: 'add' } | { kind: 'edit'; id: string };
@@ -45,20 +50,20 @@ const isRelayOnly = (connection: { candidates: ReadonlyArray<{ kind: string }> }
 const hasAnyHeader = (headers: MobileHeaderDraft[]): boolean =>
   headers.some(({ name, value }) => name.trim() || value.trim());
 
-/**
- * The saved servers, on the first screen and in Instances. With none saved the
- * screen introduces the app and offers the two ways in. With servers it leads
- * with the one the user comes back to, the others below it, and adding within
- * thumb's reach. Everything else about a server is in its sheet.
- */
 export const MobileConnectionsView: React.FC<Props> = (props) => {
   const { mode, onConnected } = props;
   const { t } = useI18n();
   const conn = useMobileConnection(onConnected);
   const {
     connections, isBusy, isPasswordBusy, error, pendingConnection,
-    connect, submitPassword, cancelPassword, saveConnection, removeConnection, setError,
+    connect, submitPassword, cancelPassword, saveConnection, removeConnection, setError, connectAccountMachine,
   } = conn;
+  const redeemPairing = async (pairing: PairingConnectionPayload): Promise<void> => {
+    const refusal = mobileConnectLinkRefusalKey(pairing);
+    if (refusal) setError(t(refusal));
+    else await conn.redeemPairingConnection(pairing);
+  };
+  const savedIds = React.useMemo(() => new Set(connections.flatMap((connection) => [connection.instanceId, pushServerIdOf(connection)].filter((id): id is string => Boolean(id)))), [connections]);
 
   const [formTarget, setFormTarget] = React.useState<FormTarget | null>(null);
   const [url, setUrl] = React.useState('');
@@ -74,10 +79,8 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
   const editingConnection = formTarget?.kind === 'edit'
     ? connections.find((connection) => connection.id === formTarget.id) ?? null
     : null;
-  // A relay-only connection has no address or typed token to edit; only its name.
   const editingRelayOnly = editingConnection ? isRelayOnly(editingConnection) : false;
 
-  // Which row is being connected to, for its spinner.
   const [connectingId, setConnectingId] = React.useState<string | null>(null);
   const [password, setPassword] = React.useState('');
 
@@ -87,13 +90,9 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
   const scanAbortRef = React.useRef<AbortController | null>(null);
   const qrScanSupported = React.useMemo(() => isQrScanSupported(), []);
 
-  // Hidden diagnostics: long-press the logo or the lead card to open the
-  // connection event log, reachable even when bounced back to this screen.
   const [debugOpen, setDebugOpen] = React.useState(false);
   const debugLongPress = useDebugPanelLongPress(React.useCallback(() => setDebugOpen(true), []));
 
-  // Populate and clear the form imperatively, on the tap: an effect keyed on the
-  // connection would re-fire on any list churn and overwrite what is being typed.
   const closeForm = React.useCallback(() => {
     editRequestRef.current += 1;
     setFormTarget(null);
@@ -108,6 +107,16 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     editRequestRef.current += 1;
     setError(null);
     setFormTarget({ kind: 'add' });
+  };
+
+  const openHubMachine = (target: PhoneConnectTarget) => {
+    if (target.kind === 'pairing') {
+      setError(t('mobile.instances.hub.pairing'));
+      return;
+    }
+    openAddForm();
+    setUrl(target.url);
+    setLabel(target.label);
   };
 
   const openEditForm = (connection: MobileSavedConnection) => {
@@ -127,13 +136,11 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
   };
 
   const handleUrlChange = (value: string) => {
-    // The first screen takes a pasted pairing link (openchamber://connect?...) in
-    // the URL field and splits it back into the server URL and token.
     if (mode === 'welcome' && /^openchamber:\/\//i.test(value.trim())) {
       const payload = parseConnectionPayload(value);
       if (payload) {
         if ('pairing' in payload) {
-          void conn.redeemPairingConnection(payload.pairing);
+          void redeemPairing(payload.pairing);
           return;
         }
         setUrl(payload.url);
@@ -158,8 +165,6 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     }
     if (isSaving) return;
     setIsSaving(true);
-    // The id is what makes this an edit: saveConnection uses it to keep the
-    // instance's relay and https candidates and the Keychain token they key.
     void saveConnection({
       id: editingConnection?.id,
       url,
@@ -185,8 +190,6 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       }
       switch (result.status) {
         case 'ok':
-          // Legacy token QR. The form keeps the scanned values for a retry on the
-          // first screen, and for review before saving in Instances.
           setUrl(result.url);
           if (result.label) setLabel(result.label);
           if (result.clientToken) setClientToken(result.clientToken);
@@ -199,7 +202,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
           break;
         case 'pairing':
           setIsCompletingScan(true);
-          await conn.redeemPairingConnection(result.pairing);
+          await redeemPairing(result.pairing);
           break;
         case 'permission-denied':
           setError(t('mobile.connect.scan.permissionDenied'));
@@ -246,17 +249,16 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     editRequestRef.current += 1;
     closeActions();
     if (formTarget?.kind === 'edit' && formTarget.id === id) closeForm();
-    // Removing the active instance, or the last one, drops the user back to the
-    // connect screen instead of leaving a stale, unbacked UI.
     const wasLast = connections.length === 1;
-    void removeConnection(id).then((removed) => {
+    const target = connections.find((connection) => connection.id === id);
+    void (target ? forgetPushTokenForConnection(target) : Promise.resolve()).then(() => removeConnection(id)).then((removed) => {
       if (!removed || mode !== 'instances') return;
       if (wasLast || isActiveRuntimeConnection(removed)) props.onActiveConnectionDeleted();
     });
   };
 
   const liveConnection = mode === 'instances' ? connections.find(isActiveRuntimeConnection) ?? null : null;
-  // Saved connections are ordered by last use, so the first is the way back.
+  const machines = <MobileMachines savedIds={savedIds} connector={connectAccountMachine} disabled={isBusy} welcome={mode === 'welcome'} hub={liveConnection ? openHubMachine : null} />;
   const leadConnection = liveConnection ?? connections[0] ?? null;
   const otherConnections = connections.filter((connection) => connection !== leadConnection);
   const addressOf = (connection: MobileSavedConnection): string =>
@@ -316,7 +318,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
               <Icon name="scan-2" className={cn('size-5 text-muted-foreground', scanBlink)} />
               <span className="flex flex-col">
                 <span className="typography-ui-label font-medium text-foreground">{isBusy ? t('mobile.connect.connecting') : t('mobile.connect.scanQr')}</span>
-                <span className="typography-micro text-muted-foreground">{t('mobile.connect.firstRun.scanHint')}</span>
+                <span className="typography-micro text-muted-foreground">{t('settings.machines.devices.connectPhone')}</span>
               </span>
             </button>
           ) : null}
@@ -340,7 +342,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     <section
       {...(mode === 'instances' ? debugLongPress : null)}
       aria-label={leadConnection.label}
-      className="oc-tile relative flex flex-col rounded-xl p-4"
+      className="oc-tile relative flex shrink-0 flex-col rounded-xl p-4"
     >
       {actionsButton(leadConnection, 'absolute top-1.5 inset-e-1.5')}
       {liveConnection ? null : (
@@ -348,20 +350,25 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       )}
       <h2 dir="auto" className="oc-ui-start-align truncate pe-8 typography-ui-header font-semibold text-foreground">{leadConnection.label}</h2>
       <p dir="ltr" className="oc-ui-start-align truncate pe-8 typography-meta text-muted-foreground">{addressOf(leadConnection)}</p>
-      <div className="flex h-9 items-center pt-3">
-        {/* Live already: what would be the button says so, in the button's place. */}
-        {liveConnection ? (
-          <span className="flex items-center gap-2 typography-meta text-foreground">
-            <span className="size-1.5 rounded-full bg-[var(--status-success)]" aria-hidden />
-            {isRelayModeActive() ? t('mobile.instances.status.connectedRelay') : t('mobile.instances.status.connectedDirect')}
-          </span>
-        ) : (
+      {liveConnection ? (
+        <MobileConnectionHeartbeat
+          status={(
+            <span className="flex min-w-0 items-center gap-2 typography-meta text-foreground">
+              <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-success)]" aria-hidden />
+              <span className="truncate">
+                {isRelayModeActive() ? t('mobile.instances.status.connectedRelay') : t('mobile.instances.status.connectedDirect')}
+              </span>
+            </span>
+          )}
+        />
+      ) : (
+        <div className="flex h-9 items-center pt-3">
           <Button type="button" disabled={isBusy} onClick={() => connectTo(leadConnection)}>
             {connectingId === leadConnection.id ? <Icon name="loader-4" className="size-4 animate-spin" /> : null}
             {connectingId === leadConnection.id ? t('mobile.connect.connecting') : t('mobile.connect.connectButton')}
           </Button>
-        )}
-      </div>
+        </div>
+      )}
     </section>
   ) : null;
 
@@ -449,9 +456,17 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       {noticeBanner}
       {leadCard}
-      <div className="mt-auto">{otherList}</div>
+      <div className="mt-auto">
+        {machines}
+        {otherList}
+      </div>
     </div>
-  ) : firstRun);
+  ) : (
+    <>
+      {firstRun}
+      <div className="pt-3">{machines}</div>
+    </>
+  ));
 
   const forms = (
     <>
@@ -486,7 +501,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
         open={formTarget !== null && !pendingConnection}
         title={formTarget?.kind === 'edit'
           ? t('mobile.instances.editTitle')
-          : t(mode === 'welcome' ? 'mobile.connect.manual.toggle' : 'mobile.instances.addTitle')}
+          : t(mode === 'welcome' ? 'mobile.connect.manual.toggle' : 'settings.machines.add.title')}
         onClose={closeForm}
       >
         <form className="flex flex-col gap-3 px-1 pb-1" onSubmit={submitForm}>
@@ -567,7 +582,12 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
   return (
     <>
       {forms}
-      <main className="oc-keyboard-fill-screen flex min-h-dvh flex-col overflow-y-auto bg-background px-4 pb-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))+16px)] pt-[calc(var(--safe-area-inset-top,env(safe-area-inset-top,0px))+16px)] text-foreground">
+      <main className="oc-keyboard-fill-screen flex min-h-dvh flex-col overflow-y-auto bg-background pb-[calc(var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))+16px)] pt-[calc(var(--safe-area-inset-top,env(safe-area-inset-top,0px))+16px)] text-foreground"
+        style={{
+          paddingLeft: 'calc(var(--oc-safe-area-left, 0px) + 1rem)',
+          paddingRight: 'calc(var(--oc-safe-area-right, 0px) + 1rem)',
+        }}
+      >
         <div className="mx-auto flex w-full max-w-[380px] flex-1 flex-col">
           {leadConnection || pendingConnection ? (
             <header className="flex items-center gap-2 px-1 pb-4 pt-2">

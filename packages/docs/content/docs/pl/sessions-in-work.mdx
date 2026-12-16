@@ -34,6 +34,8 @@ Sesja oznaczona jako gotowa wraca, gdy wyślesz w niej nową wiadomość.
 
 Czaty, zarchiwizowane sesje, sesje przeglądu i uruchomienia [zaplanowanych zadań](/pl/scheduled-tasks/) nigdy tam nie trafiają; jeśli zrobisz fork uruchomienia, żeby dalej nad nim pracować, fork tam trafi. Subagent nigdy nie przenosi swojej sesji nadrzędnej do toku.
 
+Po [przeniesieniu sesji na inną maszynę](/pl/move-session-to-machine/) pierwotna sesja znika z sekcji **W toku**. Otwórz ją w projekcie, aby przejść do sesji na maszynie docelowej.
+
 ## Nazwy zadań
 
 Agent nazywa każdą pracę od jej zadania, gdy tylko zadanie jest jasne, kilkoma słowami, na przykład „Poprawka limitu czasu logowania”. Worktree trzyma nazwę w opisie swojej gałęzi, więc widzisz ją wszędzie, gdzie otwierasz repozytorium; sesja w folderze projektu dostaje tę nazwę jako tytuł. Zmień nazwę sam, a Twoja nazwa zostanie: agent nigdy nie zmienia nazwy zadania, które nazwałeś.
@@ -51,12 +53,12 @@ Czaty nie mają oka: to zwykłe rozmowy.
 
 ### „Ta praca wygląda na skończoną.”
 
-Gdy masz skonfigurowanego [dostawcę klasyfikacji](/pl/classification-providers/), Jev sprawdza każdą turę sesji w toku. Gdy tura wygląda na koniec pracy (podziękowałeś, poprosiłeś o commit, potwierdziłeś, że działa), Jev niczego nie zamyka, tylko zostawia wskazówkę:
+Gdy masz skonfigurowanego [dostawcę klasyfikacji](/pl/classification-providers/), Jev sprawdza każdą turę sesji w toku. Gdy tura wygląda na koniec pracy (agent zgłasza skończoną pracę, nie kontynuuje sam, nie czeka na Twoją odpowiedź i nie proponuje nic więcej), Jev niczego nie zamyka, tylko zostawia wskazówkę:
 
 - szary ptaszek przy wierszu sesji w pasku bocznym
 - pasek nad polem wiadomości: **Ta praca wygląda na skończoną.** z przyciskiem **Oznacz jako gotowe**
 
-Kliknij **Oznacz jako gotowe**, jeśli Jev ma rację. Jeśli nie, po prostu pracuj dalej: wskazówka zniknie z Twoją następną wiadomością. Bez dostawcy klasyfikacji wskazówki nie ma, a sesje oznaczasz jako gotowe sam.
+Wskazówka pojawia się dopiero po 10 minutach bez Twojej wiadomości po turze, żeby nie przeszkadzała, gdy przechodzisz od kroku do kroku. Kliknij **Oznacz jako gotowe**, jeśli Jev ma rację. Jeśli nie, po prostu pracuj dalej: wskazówka zniknie z Twoją następną wiadomością. Bez dostawcy klasyfikacji wskazówki nie ma, a sesje oznaczasz jako gotowe sam.
 
 ## Podsumowanie i podpowiedź następnej wiadomości
 

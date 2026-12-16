@@ -3,7 +3,7 @@ import { useI18n } from '@/lib/i18n';
 import { getLinkedSidebarIssues, type LinkedSidebarIssue } from '@/lib/linkedIssues';
 import { formatChangeRequestReference } from '@/lib/source-control/providers/terminology';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
-import { repositoryThread, workItem } from '@/lib/trackedItems/fromLinks';
+import { linkedWorkItem, repositoryThread } from '@/lib/trackedItems/fromLinks';
 import { useFreshestSourceControlVisualSummaryForBranch } from '@/stores/useGitHubPrStatusStore';
 import { useTrackedIssueStates, useTrackedWorkItemStates } from '@/stores/useTrackedItemsStore';
 import type { Session } from '@/lib/opencode/model';
@@ -15,11 +15,6 @@ import { normalizePath } from '../utils';
 
 const EMPTY_GROUP_ISSUES: readonly LinkedSidebarIssue[] = [];
 
-/**
- * What a worktree or space row follows: its branch's change request, or
- * while there is none the issues its sessions work on (a worktree started
- * from an issue links it to its session, not to itself).
- */
 export const useGroupRefs = (group: SessionGroup, sessions: readonly Session[], enabled: boolean) => {
   const { t } = useI18n();
   const urlMatcher = useRepositoryUrlMatcher();
@@ -50,7 +45,9 @@ export const useGroupRefs = (group: SessionGroup, sessions: readonly Session[], 
   );
   const issueStates = useTrackedIssueStates(repositoryIssueItems);
   const trackerItems = React.useMemo(
-    () => issues.flatMap((issue) => (issue.source === 'tracker' ? [workItem(issue.provider, issue.identifier)] : [])),
+    () => issues.flatMap((issue) => (issue.source === 'tracker'
+      ? [linkedWorkItem(issue)]
+      : [])),
     [issues],
   );
   const trackerStates = useTrackedWorkItemStates(trackerItems);

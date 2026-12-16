@@ -11,7 +11,7 @@ const bootstrapFetch: typeof fetch = async () => Response.json({
 });
 Object.assign(globalThis, {
   window: dom,
-  document: dom.document,
+  document: dom.document, Event: dom.Event, CustomEvent: dom.CustomEvent,
   HTMLElement: dom.HTMLElement,
   Element: dom.Element,
   Node: dom.Node,
@@ -54,6 +54,7 @@ test('whole blocks serialize to their markdown form', () => {
   const root = render([
     '<h2>Plan</h2>',
     '<p>Run <code>bun test</code> and read <a href="https://example.com/docs">the docs</a>, <strong>not</strong> <em>guess</em>.</p>',
+    '<p>See <a href="https://models.dev/x">models.dev/x</a> on <a href="http://localhost:3000">localhost:3000</a>, <a href="http://example.com">example.com</a> and <a href="https://docs.astro.build">docs.astro.build</a>.</p>',
     '<ul><li>first</li><li>second<ul><li>nested</li></ul></li></ul>',
     '<ol start="3"><li>three</li><li>four</li></ol>',
     '<blockquote><p>quoted</p></blockquote>',
@@ -63,6 +64,7 @@ test('whole blocks serialize to their markdown form', () => {
   expect(serializeRenderedMarkdown(root)).toBe([
     '## Plan',
     'Run `bun test` and read [the docs](https://example.com/docs), **not** *guess*.',
+    'See models.dev/x on localhost:3000, [example.com](http://example.com) and [docs.astro.build](https://docs.astro.build).',
     '- first\n- second\n  - nested',
     '3. three\n4. four',
     '> quoted',
@@ -98,6 +100,18 @@ test('tables, math, mermaid and file links read from what the renderer kept', ()
     'Within $\\pm 5\\%$ of src/app.ts.',
     '```mermaid\ngraph TD; A-->B\n```',
   ].join('\n\n'));
+});
+
+test('an svg figure copies as its fence source, not its data URL', () => {
+  const source = '<svg xmlns="http://www.w3.org/2000/svg"><text>a&b</text></svg>';
+  const html = `<div data-streamdown="svg-block" data-oc-svg-source="${source.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"><img alt="svg" src="data:image/svg+xml;charset=utf-8,x"></div>`;
+  expect(serializeRenderedMarkdown(render(html))).toBe('```svg\n' + source + '\n```');
+  expect(serializeRenderedMarkdown(render(html), 'plain')).toBe(source);
+  const copy = document.createElement('div');
+  copy.innerHTML = html;
+  normalizeMarkdownCopyContent(copy);
+  expect(copy.querySelector('pre code')?.textContent).toBe(source);
+  expect(copy.querySelector('img')).toBeNull();
 });
 
 test('a selection across list items stays a list', () => {
@@ -481,4 +495,14 @@ test('a selection across two separate documents stays native', () => {
   const first = render('<p>One document.</p>');
   const second = render('<p>Another one.</p>');
   expect(getMarkdownSelectionText(selectionOf(textIn(first, 'p'), 0, textIn(second, 'p'), 3))).toBeNull();
+});
+
+test('an image draws a program in a fence without a language for a reply, not for a prompt', async () => {
+  const { renderMarkdownForExport } = await import('./renderMarkdownForExport');
+  const text = '```\nroot = Stack([a])\na = Text("Hello block")\n```';
+  const reply = await renderMarkdownForExport(text, { purpose: 'image' });
+  const prompt = await renderMarkdownForExport(text, { purpose: 'image', prompt: true });
+  expect(reply.querySelector('[data-oc-ui-block]')).not.toBeNull();
+  expect(prompt.querySelector('[data-oc-ui-block]')).toBeNull();
+  expect(prompt.querySelector('[data-oc-code-source]')?.getAttribute('data-oc-code-source')).toBe('root = Stack([a])\na = Text("Hello block")');
 });

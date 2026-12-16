@@ -1,6 +1,5 @@
 export const createCopyLinkMenuHook = ({ clipboard, ClipboardItem, onError }) => (defaultActions, properties) => {
-  // electron-context-menu 4.1.2 returns the item already in its template.
-  // Replace only its handler so ordering, visibility and live labels stay intact.
+  // external: https://github.com/sindresorhus/electron-context-menu/tree/v5.1.0 defaultActions.copyLink returns the existing item, so replace only its handler.
   defaultActions.copyLink().click = async () => {
     try {
       await clipboard.write([
@@ -13,9 +12,16 @@ export const createCopyLinkMenuHook = ({ clipboard, ClipboardItem, onError }) =>
         }),
       ]);
     } catch {
-      // Clipboard payloads and native error messages can contain private URLs.
       onError();
     }
   };
   return [];
+};
+
+export const contextMenuItems = {
+  showSaveImageAs: true,
+  showCopyImage: true,
+  showCopyLink: true,
+  showFileUrlItems: true,
+  showPasteAndMatchStyle: true,
 };

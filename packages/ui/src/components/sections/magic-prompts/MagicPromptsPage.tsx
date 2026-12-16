@@ -20,9 +20,12 @@ import {
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useSettingsTarget } from '@/lib/settings/machine-target';
+import { useNodesStore } from '@/lib/locations/nodes-store';
+import { isVSCodeRuntime } from '@/lib/desktop';
 import { useMagicPromptsStore } from '@/stores/useMagicPromptsStore';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
-import { useI18n } from '@/lib/i18n';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import { ProjectLabel } from '@/components/chat/composer/ui/DraftTargetSelectors';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { cn } from '@/lib/utils';
@@ -36,12 +39,12 @@ import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint'
 
 type PromptBlock = {
   id: MagicPromptId;
-  titleKey: string;
+  titleKey: I18nKey;
 };
 
 type PromptPageConfig = {
-  titleKey: string;
-  descriptionKey: string;
+  titleKey: I18nKey;
+  descriptionKey: I18nKey;
   blocks: PromptBlock[];
 };
 
@@ -190,6 +193,14 @@ const PROMPT_PAGE_MAP: Record<string, PromptPageConfig> = {
       { id: 'memory.tidy.instructions', titleKey: 'settings.magicPrompts.page.block.instructions' },
     ],
   },
+  'memory.toDocs': {
+    titleKey: 'settings.magicPrompts.page.group.memoryToDocs.title',
+    descriptionKey: 'settings.magicPrompts.page.group.memoryToDocs.description',
+    blocks: [
+      { id: 'memory.toDocs.visible', titleKey: 'settings.magicPrompts.page.block.visiblePrompt' },
+      { id: 'memory.toDocs.instructions', titleKey: 'settings.magicPrompts.page.block.instructions' },
+    ],
+  },
 };
 
 const isVisiblePromptId = (id: MagicPromptId): boolean => id.endsWith('.visible');
@@ -197,21 +208,10 @@ const isVisiblePromptId = (id: MagicPromptId): boolean => id.endsWith('.visible'
 type Scope = 'global' | 'project';
 type Overrides = ReadonlyMap<string, string>;
 
-/**
- * One place the page reads and writes: a scope on one runtime, and for the
- * project scope one registered project. Drafts, pending work and read results
- * are kept per context, so nothing typed or answered in one shows in another.
- */
-type EditorContext =
+type EditorContext = { directory: string | null } & (
   | { key: string; runtimeKey: string; scope: 'global' }
-  | { key: string; runtimeKey: string; scope: 'project'; projectId: string };
+  | { key: string; runtimeKey: string; scope: 'project'; projectId: string });
 
-/**
- * What a context last read. The global scope reads the global file alone, so
- * it works without a project and whatever state a project file is in. The
- * project scope reads both scopes in one answer, so its inherited text and its
- * overrides come from the same read.
- */
 type ContextData =
   | { scope: 'global'; global: Overrides }
   | { scope: 'project'; view: MagicPromptScopesView };
@@ -227,11 +227,6 @@ type Editable =
   | { kind: 'editable'; scopeOverrides: Overrides; layers: { project: Overrides | null; global: Overrides } }
   | { kind: 'blocked'; error: 'projectInvalid' | 'globalInvalid'; reason: string; path: string };
 
-/**
- * The one write a context may have in flight. Each answer is a whole view of
- * the scope, so two overlapping writes could land in the wrong order and show
- * the older view; a context therefore runs its writes one at a time.
- */
 type ContextWrite =
   | { kind: 'save' | 'reset'; id: MagicPromptId }
   | { kind: 'resetAll' };
@@ -246,7 +241,6 @@ const withEntry = <V,>(map: ReadonlyMap<string, V>, key: string, value: V): Read
   return next;
 };
 
-/** Sets one prompt's value in one context; `undefined` removes it. */
 const withPromptValue = <V,>(map: PerPrompt<V>, contextKey: string, id: MagicPromptId, value: V | undefined): PerPrompt<V> => {
   const inner = new Map(map.get(contextKey));
   if (value === undefined) inner.delete(id);
@@ -266,8 +260,6 @@ const editableOf = (data: ContextData): Editable => {
   if (project.status === 'invalid') {
     return { kind: 'blocked', error: 'projectInvalid', reason: project.reason, path };
   }
-  // Without the global layer the inherited text is unknown, and showing the
-  // built-in text in its place would be wrong.
   if (global.status === 'invalid') {
     return { kind: 'blocked', error: 'globalInvalid', reason: global.reason, path };
   }
@@ -276,36 +268,34 @@ const editableOf = (data: ContextData): Editable => {
 
 const readContext = async (context: EditorContext): Promise<ContextData> => (
   context.scope === 'project'
-    ? { scope: 'project', view: await fetchMagicPromptScopes(context.projectId) }
-    : { scope: 'global', global: toOverrides(await fetchMagicPromptOverrides()) }
+    ? { scope: 'project', view: await fetchMagicPromptScopes(context.projectId, context.directory) }
+    : { scope: 'global', global: toOverrides(await fetchMagicPromptOverrides(context.directory)) }
 );
 
 const saveInContext = async (context: EditorContext, id: MagicPromptId, text: string): Promise<ContextData> => {
   if (context.scope === 'project') {
-    // Kept even when it equals the built-in text: it still wins over a global override.
-    return { scope: 'project', view: await saveScopedMagicPromptOverride({ scope: 'project', projectId: context.projectId }, id, text, context.runtimeKey) };
+    return { scope: 'project', view: await saveScopedMagicPromptOverride(context, id, text, context.runtimeKey) };
   }
   const payload = text === getDefaultMagicPromptTemplate(id)
-    ? await resetMagicPromptOverride(id, context.runtimeKey)
-    : await saveMagicPromptOverride(id, text, context.runtimeKey);
+    ? await resetMagicPromptOverride(id, context.runtimeKey, context.directory)
+    : await saveMagicPromptOverride(id, text, context.runtimeKey, context.directory);
   return { scope: 'global', global: toOverrides(payload.overrides) };
 };
 
 const resetInContext = async (context: EditorContext, id: MagicPromptId): Promise<ContextData> => (
   context.scope === 'project'
-    ? { scope: 'project', view: await resetScopedMagicPromptOverride({ scope: 'project', projectId: context.projectId }, id, context.runtimeKey) }
-    : { scope: 'global', global: toOverrides((await resetMagicPromptOverride(id, context.runtimeKey)).overrides) }
+    ? { scope: 'project', view: await resetScopedMagicPromptOverride(context, id, context.runtimeKey) }
+    : { scope: 'global', global: toOverrides((await resetMagicPromptOverride(id, context.runtimeKey, context.directory)).overrides) }
 );
 
 const resetAllInContext = async (context: EditorContext): Promise<ContextData> => (
   context.scope === 'project'
-    ? { scope: 'project', view: await resetAllScopedMagicPromptOverrides({ scope: 'project', projectId: context.projectId }, context.runtimeKey) }
-    : { scope: 'global', global: toOverrides((await resetAllMagicPromptOverrides(context.runtimeKey)).overrides) }
+    ? { scope: 'project', view: await resetAllScopedMagicPromptOverrides(context, context.runtimeKey) }
+    : { scope: 'global', global: toOverrides((await resetAllMagicPromptOverrides(context.runtimeKey, context.directory)).overrides) }
 );
 
 const useRuntimeKey = (): string => React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
 
-// Only the waiting indicator follows the shared clock; the editor state stays still.
 const MagicPromptsLoading: React.FC = () => {
   const { t } = useI18n();
   const blink = useWaitingBlink(true);
@@ -319,30 +309,29 @@ const MagicPromptsLoading: React.FC = () => {
 
 export const MagicPromptsPage: React.FC = () => {
   const { t } = useI18n();
-  const tUnsafe = React.useCallback((key: string) => t(key as Parameters<typeof t>[0]), [t]);
   const { currentTheme } = useThemeSystem();
   const selectedPromptId = useMagicPromptsStore((state) => state.selectedPromptId);
   const runtimeKey = useRuntimeKey();
-  // The Settings project selector decides the project; the chat's active
-  // project only stands in until the user picks one there.
-  const settingsDirectory = useSettingsDirectory();
+  const legacyDirectory = useSettingsDirectory();
+  const target = useSettingsTarget('library');
+  const directory = isVSCodeRuntime() ? null : target.routeDirectory;
+  const settingsDirectory = isVSCodeRuntime() ? legacyDirectory : target.directory;
+  const node = useNodesStore((state) => target.machine ? state.nodes.get(target.machine) : undefined);
   const projects = useProjectsStore((state) => state.projects);
   const project = React.useMemo(
-    () => projects.find((entry) => entry.path === settingsDirectory) ?? null,
-    [projects, settingsDirectory],
+    () => {
+      const owner = node?.projects.find((entry) => entry.directory === settingsDirectory || (settingsDirectory && entry.worktrees.includes(settingsDirectory)));
+      if (node) return owner?.projectId ? { id: owner.projectId, label: owner.name, path: owner.path } : null;
+      return projects.find((entry) => entry.path === settingsDirectory) ?? null;
+    }, [projects, settingsDirectory, node],
   );
   const projectId = project?.id ?? null;
   const [scope, setScope] = React.useState<Scope>('global');
   const [loads, setLoads] = React.useState<ReadonlyMap<string, ContextLoad>>(() => new Map());
   const [drafts, setDrafts] = React.useState<PerPrompt<string>>(() => new Map());
   const [writes, setWrites] = React.useState<ReadonlyMap<string, ContextWrite>>(() => new Map());
-  // The same writes, readable synchronously: a second click before the next
-  // render must still find the context busy.
   const writesRef = React.useRef(new Map<string, ContextWrite>());
 
-  // Per context: the latest read, and how many mutations have started. A read
-  // that is not the latest, or that started before a mutation, would replace
-  // newer data, so its answer is dropped.
   const countersRef = React.useRef(new Map<string, { read: number; mutations: number }>());
   const mountedRef = React.useRef(true);
   React.useEffect(() => {
@@ -362,11 +351,11 @@ export const MagicPromptsPage: React.FC = () => {
 
   const context = React.useMemo<EditorContext | null>(() => {
     if (scope === 'global') {
-      return { key: JSON.stringify([runtimeKey, 'global']), runtimeKey, scope: 'global' };
+      return { key: JSON.stringify([runtimeKey, directory, 'global']), directory, runtimeKey, scope: 'global' };
     }
     if (!projectId) return null;
-    return { key: JSON.stringify([runtimeKey, 'project', projectId]), runtimeKey, scope: 'project', projectId };
-  }, [projectId, runtimeKey, scope]);
+    return { key: JSON.stringify([runtimeKey, directory, 'project', projectId]), directory, runtimeKey, scope: 'project', projectId };
+  }, [directory, projectId, runtimeKey, scope]);
 
   const isLive = React.useCallback((target: EditorContext) => (
     mountedRef.current && getRuntimeKey() === target.runtimeKey
@@ -376,7 +365,6 @@ export const MagicPromptsPage: React.FC = () => {
     const counters = countersOf(target.key);
     const read = ++counters.read;
     const mutationsAtStart = counters.mutations;
-    // A context read before keeps showing while it is read again.
     setLoads((current) => (current.get(target.key)?.status === 'ready' ? current : withEntry(current, target.key, { status: 'loading' })));
     const superseded = () => !isLive(target) || counters.read !== read || counters.mutations !== mutationsAtStart;
     try {
@@ -389,7 +377,6 @@ export const MagicPromptsPage: React.FC = () => {
     }
   }, [countersOf, isLive]);
 
-  // Every time a context opens it is read again, so edits made elsewhere show.
   React.useEffect(() => {
     if (context) void load(context);
   }, [context, load]);
@@ -403,17 +390,10 @@ export const MagicPromptsPage: React.FC = () => {
     setDrafts((current) => (current.get(target.key)?.get(id) === value ? current : withPromptValue(current, target.key, id, value)));
   }, []);
 
-  /** Drops a draft only while it still holds `expected`, so typing during a request survives it. */
   const clearDraftIf = React.useCallback((target: EditorContext, id: MagicPromptId, expected: string | undefined) => {
     setDrafts((current) => (current.get(target.key)?.get(id) === expected ? withPromptValue(current, target.key, id, undefined) : current));
   }, []);
 
-  /**
-   * Runs one write of a context, or nothing when that context already has one
-   * in flight. Its answer replaces the context's view; a read that started
-   * before it is dropped. After a failure the server state is unknown and a
-   * dropped read may be gone, so the context is read again.
-   */
   const runWrite = React.useCallback(async (
     target: EditorContext,
     write: ContextWrite,
@@ -481,8 +461,6 @@ export const MagicPromptsPage: React.FC = () => {
     ? `${contextLoad.data.view.project.path}/${contextLoad.data.view.project.file}`
     : project?.path ?? '';
 
-  // One line under the scope choice: what the scope covers, which file a
-  // project override lives in, or why there is no project scope.
   const scopeHint = !project
     ? t('settings.magicPrompts.page.scope.noProject')
     : scope === 'global'
@@ -492,7 +470,6 @@ export const MagicPromptsPage: React.FC = () => {
           <span className="min-w-0 shrink-0 text-foreground"><ProjectLabel project={project} theme={currentTheme} /></span>
           <span aria-hidden="true">·</span>
           <span className="shrink-0">{t('settings.magicPrompts.page.scope.savedInLabel')}</span>
-          {/* A path reads left to right in every language, so it is its own isolated run. */}
           <span dir="ltr" className="min-w-0 truncate" data-magic-prompt-path>{projectFilePath}</span>
         </span>
       );
@@ -541,7 +518,6 @@ export const MagicPromptsPage: React.FC = () => {
       const ownWrite = contextWrite && contextWrite.kind !== 'resetAll' && contextWrite.id === block.id ? contextWrite.kind : null;
       const saving = ownWrite === 'save';
       const resetting = ownWrite === 'reset';
-      // Every write of this context waits for the one in flight.
       const busy = contextWrite !== undefined;
       const status = isDirty
         ? t('settings.magicPrompts.page.status.unsavedChanges')
@@ -556,7 +532,7 @@ export const MagicPromptsPage: React.FC = () => {
       return (
         <SettingsSection
           key={block.id}
-          title={tUnsafe(block.titleKey)}
+          title={t(block.titleKey)}
           info={definition.description}
           description={
             definition.placeholders && definition.placeholders.length > 0
@@ -567,7 +543,7 @@ export const MagicPromptsPage: React.FC = () => {
           contentClassName="space-y-3"
         >
           <Textarea
-            aria-label={tUnsafe(block.titleKey)}
+            aria-label={t(block.titleKey)}
             value={draft}
             onChange={(event) => setDraft(context, block.id, event.target.value)}
             className="min-h-[220px] font-mono text-sm"
@@ -607,9 +583,9 @@ export const MagicPromptsPage: React.FC = () => {
 
   return (
     <SettingsPageLayout
-      title={tUnsafe(pageConfig.titleKey)}
+      title={t(pageConfig.titleKey)}
       titleAccessory={(
-        <SettingsInfoHint contentClassName="max-w-xs">{tUnsafe(pageConfig.descriptionKey)}</SettingsInfoHint>
+        <SettingsInfoHint contentClassName="max-w-xs">{t(pageConfig.descriptionKey)}</SettingsInfoHint>
       )}
       headerEnd={(
         <Button
@@ -630,7 +606,7 @@ export const MagicPromptsPage: React.FC = () => {
       )}
       showSaveStatus={false}
     >
-      <SettingsSection divider={false}>
+      <SettingsSection>
         <SettingsStackedField
           label={t('settings.magicPrompts.page.scope.label')}
           info={t('settings.magicPrompts.page.scope.info')}

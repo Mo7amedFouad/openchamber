@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createMutationStore } from './mutation-storage.js';
+import { overlapStoreReads, startStorageFixturePair } from './storage-read-hold.test-support.js';
 import { storageProcess } from './storage-process.test-support.js';
 
 const directories = [];
@@ -37,13 +38,13 @@ afterEach(async () => {
 describe('source-control mutation storage', () => {
   it('claims once across processes and preserves sibling claim and completion writes', async () => {
     const { filePath, store } = await makeStore();
-    const pair = await Promise.all([storageProcess('mutation', filePath), storageProcess('mutation', filePath)]);
+    const pair = await startStorageFixturePair(storageProcess('mutation', filePath), storageProcess('mutation', filePath));
     children.push(...pair);
-    const results = await Promise.all(pair.map((child) => child.call('claim', [claimFor('same')]).result));
+    const results = await overlapStoreReads(pair, () => pair.map((child) => child.call('claim', [claimFor('same')]).result));
     expect(results.map((result) => result.value.status).sort()).toEqual(['claimed', 'existing']);
-    const siblings = await Promise.all(pair.map((child, index) => child.call('claim', [claimFor(`sibling-${index}`)]).result));
+    const siblings = await overlapStoreReads(pair, () => pair.map((child, index) => child.call('claim', [claimFor(`sibling-${index}`)]).result));
     expect(siblings.every((result) => result.ok)).toBe(true);
-    const completions = await Promise.all(pair.map((child, index) => child.call('complete', [`sibling-${index}`, `digest-sibling-${index}`, { state: 'succeeded' }]).result));
+    const completions = await overlapStoreReads(pair, () => pair.map((child, index) => child.call('complete', [`sibling-${index}`, `digest-sibling-${index}`, { state: 'succeeded' }]).result));
     expect(completions.every((result) => result.ok)).toBe(true);
     expect(await store.list()).toHaveLength(3);
     for (const key of ['sibling-0', 'sibling-1']) expect(await store.read(key)).toMatchObject({ state: 'succeeded' });
@@ -157,6 +158,21 @@ describe('source-control mutation storage', () => {
       .rejects.toMatchObject({ code: 'SOURCE_CONTROL_MUTATION_CONFLICT', record: completed });
     await expect(store.complete('key-one', 'different', { state: 'succeeded' }))
       .rejects.toMatchObject({ code: 'SOURCE_CONTROL_MUTATION_CONFLICT', record: completed });
+  });
+
+  it('keeps the ready/draft transition result through completion, replay and reload', async () => {
+    const { filePath, store } = await makeStore({ now: () => 100 });
+    for (const [kind, result] of [['change-request-ready', { ready: true }], ['change-request-draft', { draft: true }]]) {
+      await store.claim(claimFor(kind, `digest-${kind}`, { kind }));
+      const completed = await store.complete(kind, `digest-${kind}`, { state: 'succeeded', result });
+      expect(completed.result).toEqual(result);
+      await expect(store.complete(kind, `digest-${kind}`, { state: 'succeeded', result })).resolves.toEqual(completed);
+    }
+
+    const reopened = createMutationStore({ filePath });
+    for (const [kind, result] of [['change-request-ready', { ready: true }], ['change-request-draft', { draft: true }]]) {
+      await expect(reopened.read(kind)).resolves.toMatchObject({ state: 'succeeded', result });
+    }
   });
 
   it('stores only compact failed replay metadata', async () => {

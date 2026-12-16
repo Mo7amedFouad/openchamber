@@ -24,11 +24,13 @@ const emptyPersonal: PersonalProjectSetup = {
   setupWorktreeWait: null,
   setupWorktreeMode: 'append',
   teardownWorktree: [],
+  createWorktreeCommand: '',
   projectActions: [],
   projectActionsPrimaryId: null,
   draftStarters: [],
   hiddenSharedActionIds: [],
   sharedTrust: null,
+  notesTodosInRepository: false,
 };
 
 const projectIdFor = (projectPath: string): string => `path_${Buffer.from(projectPath, 'utf8').toString('base64url')}`;
@@ -65,19 +67,23 @@ describe('project setup sanitizers', () => {
       'setup-worktree-wait': true,
       setupWorktreeMode: 'replace',
       teardownWorktree: [' docker compose down ', ''],
+      createWorktreeCommand: ' git parhel add "$WORKTREE_PATH" ',
       projectActions: [{ id: 'a', name: 'A', command: 'x' }],
       projectActionsPrimaryId: 'missing',
       hiddenSharedActionIds: ['dev', 'dev', 3],
+      notesTodosInRepository: true,
     }), {
       setupWorktree: ['bun install'],
       setupWorktreeWait: true,
       setupWorktreeMode: 'replace',
       teardownWorktree: ['docker compose down'],
+      createWorktreeCommand: 'git parhel add "$WORKTREE_PATH"',
       projectActions: [{ id: 'a', name: 'A', command: 'x', icon: null }],
       projectActionsPrimaryId: null,
       draftStarters: [],
       hiddenSharedActionIds: ['dev'],
       sharedTrust: null,
+      notesTodosInRepository: true,
     });
     assert.deepEqual(personalProjectSetupOf(null), emptyPersonal);
   });
@@ -148,6 +154,9 @@ describe('project setup sanitizers', () => {
     assert.throws(() => projectSetupPatchToStored({ setupWorktree: 'x' }), ProjectSetupValidationError);
     assert.throws(() => projectSetupPatchToStored(null), ProjectSetupValidationError);
     assert.deepEqual(projectSetupPatchToStored({ projectActionsPrimaryId: null }), { projectActionsPrimaryId: undefined });
+    assert.deepEqual(projectSetupPatchToStored({ notesTodosInRepository: true }), { notesTodosInRepository: true });
+    assert.deepEqual(projectSetupPatchToStored({ notesTodosInRepository: false }), { notesTodosInRepository: undefined });
+    assert.throws(() => projectSetupPatchToStored({ notesTodosInRepository: 'yes' }), ProjectSetupValidationError);
   });
 });
 
@@ -172,7 +181,7 @@ describe('project setup bridge', () => {
 
       const view = await store.update(projectId, { setupWorktree: ['bun install'] });
       assert.deepEqual(view.setupWorktree, ['bun install']);
-      const raw = JSON.parse(await fs.promises.readFile(path.join(dir, `${stem}.json`), 'utf8'));
+      const raw = JSON.parse(await fs.promises.readFile(path.join(dir, stem, 'setup.json'), 'utf8'));
       assert.deepEqual(raw['setup-worktree'], ['bun install']);
       assert.deepEqual((await store.read(projectId)).setupWorktree, ['bun install']);
     });
@@ -191,9 +200,10 @@ describe('project setup bridge', () => {
       const updated = await store.update(projectId, { projectActions: [{ id: 'a1', name: 'Run', command: 'bun run dev' }] });
       assert.deepEqual(updated.setupWorktree, ['bun install']);
       const raw = JSON.parse(await fs.promises.readFile(currentPath, 'utf8'));
-      assert.deepEqual(raw.scheduledTasks, [{ id: 'keep' }]);
-      assert.deepEqual(raw['setup-worktree'], ['bun install']);
-      assert.equal(raw.projectActions.length, 1);
+      assert.deepEqual(raw, { version: 1, scheduledTasks: [{ id: 'keep' }] });
+      const setup = JSON.parse(await fs.promises.readFile(path.join(dir, projectConfigFileStemOf(projectId), 'setup.json'), 'utf8'));
+      assert.deepEqual(setup['setup-worktree'], ['bun install']);
+      assert.equal(setup.projectActions.length, 1);
       await assert.rejects(fs.promises.readFile(legacyPath, 'utf8'), { code: 'ENOENT' });
     });
   });
@@ -217,8 +227,10 @@ describe('project setup bridge', () => {
       assert.equal(view.shared.status, 'missing');
 
       const raw = JSON.parse(await fs.promises.readFile(path.join(dir, 'project-a.json'), 'utf8'));
-      assert.deepEqual(raw.scheduledTasks, [{ id: 'keep' }]);
-      assert.equal(raw.projectPath, '/repo');
+      assert.deepEqual(raw, { version: 1, scheduledTasks: [{ id: 'keep' }] });
+      const setup = JSON.parse(await fs.promises.readFile(path.join(dir, 'project-a', 'setup.json'), 'utf8'));
+      assert.equal(setup.projectPath, '/repo');
+      assert.deepEqual(setup['setup-worktree'], ['bun install']);
 
       const read = await handleProjectSetupBridgeMessage({ id: '2', type: 'api:project-setup:get', payload: { projectId: 'project-a' } }, store);
       assert.deepEqual(read?.data, updated?.data);
@@ -299,10 +311,32 @@ describe('project setup bridge', () => {
         store.update('project-a', { setupWorktree: ['a'] }),
         store.update('project-a', { draftStarters: [{ type: 'skill', name: 's' }] }),
       ]);
-      const raw = JSON.parse(await fs.promises.readFile(path.join(dir, 'project-a.json'), 'utf8'));
+      const raw = JSON.parse(await fs.promises.readFile(path.join(dir, 'project-a', 'setup.json'), 'utf8'));
       assert.deepEqual(raw['setup-worktree'], ['a']);
       assert.deepEqual(raw.draftStarters, [{ type: 'skill', name: 's' }]);
     });
+  });
+
+  test('reads and writes the setup of the repository identity the server recorded for the project', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'oc-vscode-project-identity-'));
+    try {
+      const projectsDir = path.join(root, 'projects');
+      const identity = `git_${'a'.repeat(32)}`;
+      await fs.promises.mkdir(path.join(projectsDir, identity), { recursive: true });
+      await fs.promises.writeFile(path.join(root, 'project-identities.json'), JSON.stringify({
+        version: 1,
+        projects: { 'project-b': { identity: { kind: 'git', id: identity, remote: { name: 'origin', url: 'github.com/a/b' }, subpath: '' }, gitConfig: null, resolvedAt: 1 } },
+      }));
+      await fs.promises.writeFile(path.join(projectsDir, identity, 'setup.json'), JSON.stringify({ 'setup-worktree': ['from another checkout'] }));
+      const store = createProjectSetupStore(projectsDir);
+
+      assert.deepEqual((await store.read('project-b')).setupWorktree, ['from another checkout']);
+      await store.update('project-b', { draftStarters: [{ type: 'skill', name: 's' }] });
+      const setup = JSON.parse(await fs.promises.readFile(path.join(projectsDir, identity, 'setup.json'), 'utf8'));
+      assert.deepEqual(setup, { 'setup-worktree': ['from another checkout'], draftStarters: [{ type: 'skill', name: 's' }] });
+    } finally {
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
   });
 });
 

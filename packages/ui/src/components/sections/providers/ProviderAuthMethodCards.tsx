@@ -1,5 +1,5 @@
 import React from 'react';
-import type { IntegrationKeyMethod } from '@opencode/client';
+import type { IntegrationKeyMethod } from '@/lib/opencode/model';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
@@ -11,11 +11,10 @@ import { useI18n } from '@/lib/i18n';
 import { ProviderAccounts } from './ProviderAccounts';
 import { ProviderApiKeyForm, type IntegrationKeyRequest } from './ProviderApiKeyForm';
 import { ProviderOAuthMethods } from './ProviderOAuthMethods';
-import { connectionNeedsAuth, type CredentialConnection, type SignInMethod } from './providerAuth';
+import { connectionNeedsAuth, type AccountRenewState, type CredentialConnection, type SignInMethod } from './providerAuth';
 
 type CredentialMethod = CredentialConnection['method'];
 
-/** The pill on one card. */
 type MethodStatus = { label: string; tone: IntegrationCatalogStatusTone };
 
 const METHOD_ICON = {
@@ -24,52 +23,37 @@ const METHOD_ICON = {
   external: 'terminal-box',
 } satisfies Record<CredentialMethod, IconName>;
 
-/** Account management for the cards of a connected provider. */
 interface ProviderAuthAccounts {
   activeId: string | null;
   unusedIds: ReadonlySet<string>;
   busyId: string | null;
+  renewingId?: string | null;
+  renewStates?: Readonly<Record<string, AccountRenewState>>;
   canSwitch: boolean;
   showActive: boolean;
   onActivate: (account: CredentialConnection) => void;
   onRename: (account: CredentialConnection, label: string) => void;
   onRemove: (account: CredentialConnection) => void;
+  onRenew?: (account: CredentialConnection) => void;
+  onReplacedAccount?: (oldAccount: CredentialConnection) => void | Promise<void>;
 }
 
 interface ProviderAuthMethodCardsProps {
-  /** The provider's own integration, which stores its API key. */
   integrationId: string;
   showApiKey: boolean;
   keyMethod: IntegrationKeyMethod | undefined;
-  /** The integration whose sign-in methods serve the provider (`getSignInIntegrationId`). */
   signInIntegrationId: string;
   signInMethods: readonly SignInMethod[];
-  /** The provider's stored credentials; environment connections are listed elsewhere. */
   credentials: readonly CredentialConnection[];
-  /** Absent on the connect page, where nothing is stored yet. */
   accounts?: ProviderAuthAccounts;
-  /**
-   * A kind OpenCode uses without a stored credential of it: a key from an
-   * environment variable or the config, or credentials on the server machine.
-   */
   inUseWithoutCredential?: CredentialMethod | null;
-  /** False in enterprise mode: stored accounts stay manageable, nothing new is added. */
   canAdd: boolean;
+  directory: string | null;
   connectKey: (request: IntegrationKeyRequest) => Promise<void>;
   onKeySaved: () => void;
   onSignedIn: () => void | Promise<void>;
 }
 
-/**
- * The ways to connect a provider, one collapsible card per kind of credential:
- * the API key, browser sign-in, and credentials on the server machine. Each
- * card holds the accounts of its kind and the form that adds another, and says
- * on its pill whether its kind is the one in use. A credential records its kind
- * but not the sign-in method that made it, so a provider with several sign-in
- * methods (OpenAI's ChatGPT and legacy Codex flows) offers them all in one card.
- *
- * Closing a card unmounts its body, which cancels a sign-in still waiting there.
- */
 export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = ({
   integrationId,
   showApiKey,
@@ -80,6 +64,7 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
   accounts,
   inUseWithoutCredential = null,
   canAdd,
+  directory,
   connectKey,
   onKeySaved,
   onSignedIn,
@@ -94,16 +79,15 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
   ] satisfies Array<CredentialMethod | null>)
     .filter((kind): kind is CredentialMethod => kind !== null)
     .filter((kind) => canAdd || credentials.some((credential) => credential.method === kind));
-  // Credentials OpenCode uses without storing them mark their own card, or the
-  // key card when the provider has no card of that kind.
   const inUseKind = inUseWithoutCredential !== null && !kinds.includes(inUseWithoutCredential) && kinds.includes('key')
     ? 'key'
     : inUseWithoutCredential;
-  // A single way to connect has nothing to choose between, so it starts open.
   const [openKinds, setOpenKinds] = React.useState<ReadonlySet<CredentialMethod>>(
     () => new Set(kinds.length === 1 ? kinds : []),
   );
   const [addingKinds, setAddingKinds] = React.useState<ReadonlySet<CredentialMethod>>(() => new Set());
+  const [replacingAccount, setReplacingAccount] = React.useState<{ account: CredentialConnection; methodID?: string } | null>(null);
+  const [replaceFlowActive, setReplaceFlowActive] = React.useState(false);
   const setOpen = (kind: CredentialMethod, open: boolean) => {
     setOpenKinds((previous) => {
       const next = new Set(previous);
@@ -111,8 +95,13 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
       else next.delete(kind);
       return next;
     });
-    // Closing drops what was typed, so it reopens on Add account again.
-    if (!open) stopAdding(kind);
+    if (!open) {
+      stopAdding(kind);
+      if (kind === 'oauth') {
+        setReplacingAccount(null);
+        setReplaceFlowActive(false);
+      }
+    }
   };
 
   const statusOf = (kind: CredentialMethod, stored: readonly CredentialConnection[]): MethodStatus => {
@@ -135,16 +124,67 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
   };
 
   const renderAddForm = (kind: CredentialMethod, hasAccounts: boolean) => {
-    // Under a stored account an empty key field reads as "replace this key"
-    // and a bare Connect as "reconnect", while both add another account that
-    // becomes active; they wait behind Add account.
+    if (kind === 'oauth' && replacingAccount) {
+      const matched = replacingAccount.methodID
+        ? oauthMethods.filter((method) => method.id === replacingAccount.methodID)
+        : [];
+      const methods = matched.length > 0 ? matched : oauthMethods;
+      const target = replacingAccount.account;
+      return (
+        <div className="space-y-2.5 pt-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="typography-meta text-muted-foreground">
+              {t('settings.providers.accounts.signInAgainFor', { account: target.label })}
+            </span>
+            {methods.length > 1 && !replaceFlowActive ? (
+              <Button
+                variant="ghost"
+                size="xs"
+                className="!font-normal shrink-0"
+                onClick={() => setReplacingAccount(null)}
+              >
+                {t('settings.providers.page.actions.cancel')}
+              </Button>
+            ) : null}
+          </div>
+          <ProviderOAuthMethods
+            key={`${signInIntegrationId}:replace:${target.id}`}
+            integrationId={signInIntegrationId}
+            methods={methods}
+            directory={directory}
+            label={target.label}
+            autoStart={methods.length === 1}
+            showStartButton={methods.length > 1}
+            connectLabel={t('settings.providers.accounts.signInAgain')}
+            showMethodLabels={methods.length > 1}
+            onActiveChange={setReplaceFlowActive}
+            onCancel={() => {
+              setReplaceFlowActive(false);
+              setReplacingAccount(null);
+            }}
+            onConnected={async () => {
+              setReplaceFlowActive(false);
+              setReplacingAccount(null);
+              if (accounts?.onReplacedAccount) {
+                await accounts.onReplacedAccount(target);
+              } else {
+                await onSignedIn();
+              }
+            }}
+          />
+        </div>
+      );
+    }
     if (hasAccounts && !addingKinds.has(kind)) {
       return (
         <Button
           variant="outline"
           size="xs"
           className="!font-normal"
-          onClick={() => setAddingKinds((previous) => new Set(previous).add(kind))}
+          onClick={() => {
+            if (kind === 'oauth') setReplacingAccount(null);
+            setAddingKinds((previous) => new Set(previous).add(kind));
+          }}
         >
           <Icon name="add" className="size-3.5" />
           {t('settings.providers.accounts.add')}
@@ -171,6 +211,7 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
         key={`${signInIntegrationId}:${kind}`}
         integrationId={signInIntegrationId}
         methods={methods}
+        directory={directory}
         onConnected={() => {
           stopAdding(kind);
           return onSignedIn();
@@ -215,11 +256,21 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
                   activeId={accounts.activeId}
                   unusedIds={accounts.unusedIds}
                   busyId={accounts.busyId}
+                  renewingId={accounts.renewingId}
+                  replacingId={kind === 'oauth' ? replacingAccount?.account.id ?? null : null}
+                  renewStates={accounts.renewStates}
                   canSwitch={accounts.canSwitch}
                   showActive={accounts.showActive}
                   onActivate={accounts.onActivate}
                   onRename={accounts.onRename}
                   onRemove={accounts.onRemove}
+                  onRenew={kind === 'oauth' && canAdd ? accounts.onRenew : undefined}
+                  onReauthenticate={kind === 'oauth' && canAdd && oauthMethods.length > 0
+                    ? (account, methodID) => {
+                      stopAdding('oauth');
+                      setReplacingAccount({ account, methodID });
+                    }
+                    : undefined}
                 />
               ) : null}
               {canAdd ? renderAddForm(kind, stored.length > 0) : null}

@@ -1,66 +1,97 @@
 import {
   HostRequestError,
+  isAppUrlScheme,
   type GuestStorageRequest,
   type GuestStorageResult,
   type GuestStatusControl,
   type GuestWorkspaceQuery,
   type GuestWorkspaceSnapshot,
   type GuestWorkspaceSubscription,
+  type GuestProjectIcon,
   type GuestShellsSubscription,
   type GuestShellOutputRequest,
   type GuestShellOutputResult,
   type GuestShellStopResult,
+  type GuestKnowledgeListRequest,
+  type GuestKnowledgePlanContent,
+  type GuestKnowledgePlanRequest,
+  type GuestKnowledgeSnapshot,
+  type GuestKnowledgeSubscription,
   GUEST_SESSION_AGENT_MAX,
   GUEST_SESSION_MODEL_MAX,
   OPENCHAMBER_SDK_API_VERSION,
   OPENCHAMBER_SDK_CHANNEL,
   type AttachIssueRequest,
   type GuestItem,
+  type GuestModelRef,
+  type GuestOpenCodePluginOptionsSnapshot,
+  type GuestOpenCodePluginOptionsUpdate,
   type GuestPopoverRequest,
+  type OpenCodePluginOptionsResult,
   type PromptRequest,
   type PromptResult,
   type SessionLifecycleEvent,
   type SessionLifecyclePhase,
+  type SessionLinkRequest,
+  type SessionUnlinkRequest,
   type StartSessionRequest,
   type GenerateRequest,
   type GuestConnection,
   type GuestMessage,
   type GuestRequest,
+  type GuestServiceRequest,
   type GuestSettings,
   type HostMessage,
   type HostReadyContext,
   type HostRequestErrorCode,
   type HostResultPayload,
   type LateGenerateResult,
+  type OpenSurfaceOptions,
   type ResolveResultPayload,
   type SessionSnapshot,
   type StartSessionResult,
   type ToastRequest,
+  type GuestNotifyRequest,
+  type GuestTrackerRequest,
 } from '@openchamber/sdk';
+import { guestTrackerEnvelopeSchema, guestTrackerRequestSchema, guestTrackerResultSchema } from '@openchamber/sdk/schemas';
 
 import type { GuestFileProxyResult, GuestFileRequest } from '@/lib/guests/files';
 import type { GuestGenerateProxyResult } from '@/lib/guests/generate';
+import type { GuestNotifyProxyResult } from '@/lib/guests/notify';
 import type { GuestOpenCommitResult } from '@/lib/guests/open-commit';
 import type { GuestOpenSurfaceResult } from '@/lib/guests/open-surface';
+import type { GuestOpenWalkthroughResult } from '@/lib/guests/open-walkthrough';
 import type { GuestRequestProxyResult } from '@/lib/guests/oauth';
+import type { GuestServiceProxyResult } from '@/lib/guests/service';
+import type { GuestTrackerProxyResult } from '@/lib/guests/tracker-reads';
 
 import { isContextPanelMode, type ContextPanelMode } from '@/lib/surfaces/modes';
 
 type HostBridgeEffects = {
   workspaceRead: (query: GuestWorkspaceQuery) => GuestWorkspaceSnapshot;
+  getProjectIcon: (projectId: string) => Promise<GuestProjectIcon>;
   workspaceSubscribe: (subscription: GuestWorkspaceSubscription) => void;
   workspaceUnsubscribe: (subscriptionId: string) => void;
   shellsSubscribe: (subscription: GuestShellsSubscription) => void;
   shellsUnsubscribe: (subscriptionId: string) => void;
   shellOutput: (request: GuestShellOutputRequest) => Promise<GuestShellOutputResult>;
   shellStop: (request: { shellId: string }) => Promise<GuestShellStopResult>;
+  knowledgeList: (request: GuestKnowledgeListRequest) => Promise<GuestKnowledgeSnapshot>;
+  knowledgeSubscribe: (subscription: GuestKnowledgeSubscription) => void;
+  knowledgeUnsubscribe: (subscriptionId: string) => void;
+  knowledgeReadPlan: (request: GuestKnowledgePlanRequest) => Promise<GuestKnowledgePlanContent>;
+  knowledgeOpenPlan: (request: GuestKnowledgePlanRequest) => Promise<void>;
+  microphoneOpen: (sampleRate: number) => Promise<void>;
+  microphoneClose: () => void;
+  pickModel: (current: GuestModelRef | null) => Promise<GuestModelRef | null>;
   storage: (request: GuestStorageRequest) => Promise<GuestStorageResult>;
   setStatusControls: (controls: GuestStatusControl[]) => void;
-  openSession: (sessionId: string) => void;
+  openSession: (sessionId: string, messageId?: string) => void | Promise<void>;
   toast: (request: ToastRequest) => void;
+  notify: (request: GuestNotifyRequest) => Promise<GuestNotifyProxyResult>;
   openUrl: (url: string) => Promise<boolean>;
-  /** Open a context panel surface; the pane owns directory and runtime support. */
-  openSurface: (mode: ContextPanelMode) => GuestOpenSurfaceResult;
+  openSurface: (mode: ContextPanelMode, options?: OpenSurfaceOptions) => GuestOpenSurfaceResult | Promise<GuestOpenSurfaceResult>;
   writeClipboard: (text: string) => Promise<boolean>;
   compose: (text: string, mode: 'replace' | 'append') => void;
   attach: (issue: AttachIssueRequest) => void;
@@ -73,46 +104,47 @@ type HostBridgeEffects = {
     | { ok: true; result: PromptResult }
     | { ok: false; code: HostRequestErrorCode; message: string }
   >;
-  sessionLink: (issue: AttachIssueRequest) => Promise<
-    | { ok: true }
-    | { ok: false; code: HostRequestErrorCode; message: string }
-  >;
+  sessionLink: (issue: SessionLinkRequest) => Promise<void>;
+  sessionUnlink: (request: SessionUnlinkRequest) => Promise<void>;
   close: () => void;
   oauthStart: () => Promise<boolean>;
   oauthDisconnect: () => Promise<boolean>;
   request: (request: GuestRequest) => Promise<GuestRequestProxyResult>;
-  serviceRequest: (request: GuestRequest) => Promise<GuestRequestProxyResult>;
+  serviceRequest: (request: GuestServiceRequest) => Promise<GuestServiceProxyResult>;
   serviceStatus: () => Promise<
     | { ok: true; result: { status: import('@openchamber/sdk').ServiceStatus } }
     | { ok: false; code: HostRequestErrorCode; message: string }
   >;
-  /** One handler for read, write, list, and stat; the pane checks scope and grant, the server does the rest. */
+  trackerRead: (request: GuestTrackerRequest) => Promise<GuestTrackerProxyResult>;
   file: (request: GuestFileRequest) => Promise<GuestFileProxyResult>;
-  /** One-off Small Model text generation; the pane checks the `model` grant, the server picks and calls the model. */
   generate: (request: GenerateRequest) => Promise<GuestGenerateProxyResult>;
-  /** Rail badge for this guest; `null` clears. */
   setBadge: (count: number | null) => void;
-  /** Show a commit of the open project in the Diff view; the pane owns directory and runtime support. */
   openCommit: (sha: string) => Promise<GuestOpenCommitResult>;
-  /** Content height the guest asked for; only the Work Status section sizes its frame from it. */
+  openWalkthrough: (base: string) => Promise<GuestOpenWalkthroughResult>;
   resize: (height: number) => void;
-  /** A `block` frame answers the agent; a rejection carries what to tell the frame. */
   answerBlock: (text: string) => Promise<void>;
-  /** The guest answered a host `resolve` with this id. Not a request, so no `result` goes back. */
   resolveResult: (id: string, payload: ResolveResultPayload) => void;
   openPopover?: (request: GuestPopoverRequest) => void;
   closePopover?: (id: string, reason: 'closed' | 'escape' | undefined) => void;
   setPopoverAnchorActive?: (id: string, active: boolean) => void;
+  getOpenCodePluginOptions?: () => Promise<
+    | { ok: true; result: OpenCodePluginOptionsResult }
+    | { ok: false; code: HostRequestErrorCode; message: string }
+  >;
+  setOpenCodePluginOptions?: (update: GuestOpenCodePluginOptionsUpdate) => Promise<
+    | { ok: true; result: OpenCodePluginOptionsResult }
+    | { ok: false; code: HostRequestErrorCode; message: string }
+  >;
 };
 
-export const buildReadyMessage = (payload: HostReadyContext): HostMessage => ({
+const buildReadyMessage = (payload: HostReadyContext): HostMessage => ({
   channel: OPENCHAMBER_SDK_CHANNEL,
   v: OPENCHAMBER_SDK_API_VERSION,
   type: 'ready',
   payload,
 });
 
-export const buildDirectoryMessage = (directory: string | null): HostMessage => ({
+const buildDirectoryMessage = (directory: string | null): HostMessage => ({
   channel: OPENCHAMBER_SDK_CHANNEL,
   v: OPENCHAMBER_SDK_API_VERSION,
   type: 'directory',
@@ -126,18 +158,25 @@ export const buildSessionMessage = (session: SessionSnapshot | null): HostMessag
   payload: { session },
 });
 
-export const buildConnectionMessage = (connection: GuestConnection): HostMessage => ({
+const buildConnectionMessage = (connection: GuestConnection): HostMessage => ({
   channel: OPENCHAMBER_SDK_CHANNEL,
   v: OPENCHAMBER_SDK_API_VERSION,
   type: 'connection',
   payload: { connection },
 });
 
-export const buildSettingsMessage = (settings: GuestSettings): HostMessage => ({
+const buildSettingsMessage = (settings: GuestSettings): HostMessage => ({
   channel: OPENCHAMBER_SDK_CHANNEL,
   v: OPENCHAMBER_SDK_API_VERSION,
   type: 'settings',
   payload: { settings },
+});
+
+export const buildOpenCodePluginOptionsMessage = (payload: GuestOpenCodePluginOptionsSnapshot): HostMessage => ({
+  channel: OPENCHAMBER_SDK_CHANNEL,
+  v: OPENCHAMBER_SDK_API_VERSION,
+  type: 'opencode-plugin-options',
+  payload,
 });
 
 export const buildItemMessage = (item: GuestItem | null): HostMessage => ({
@@ -146,6 +185,14 @@ export const buildItemMessage = (item: GuestItem | null): HostMessage => ({
   type: 'item',
   payload: { item },
 });
+
+export const pushGuestHostState = (post: (message: HostMessage) => void, ready: HostReadyContext, directory: string | null): void => {
+  post(buildReadyMessage(ready));
+  post(buildDirectoryMessage(directory));
+  post(buildSessionMessage(ready.session));
+  post(buildConnectionMessage(ready.connection));
+  post(buildSettingsMessage(ready.settings));
+};
 
 export const buildResolveMessage = (id: string, command: string, args: string): HostMessage => ({
   channel: OPENCHAMBER_SDK_CHANNEL,
@@ -218,7 +265,7 @@ export const toGuestSessionSnapshot = (
   return snapshot;
 };
 
-const okResult = (id: string, payload?: HostResultPayload): HostMessage => {
+export const okResult = (id: string, payload?: HostResultPayload): HostMessage => {
   if (payload) {
     return {
       channel: OPENCHAMBER_SDK_CHANNEL,
@@ -238,7 +285,7 @@ const okResult = (id: string, payload?: HostResultPayload): HostMessage => {
   };
 };
 
-const errorResult = (id: string, error: string, code: HostRequestErrorCode = 'HOST_REJECTED'): HostMessage => ({
+export const errorResult = (id: string, error: string, code: HostRequestErrorCode = 'HOST_REJECTED'): HostMessage => ({
   channel: OPENCHAMBER_SDK_CHANNEL,
   v: OPENCHAMBER_SDK_API_VERSION,
   type: 'result',
@@ -247,6 +294,11 @@ const errorResult = (id: string, error: string, code: HostRequestErrorCode = 'HO
   error,
   code,
 });
+
+export const refuseTrackerMessage = (data: unknown): HostMessage | null => {
+  const parsed = guestTrackerEnvelopeSchema.safeParse(data);
+  return parsed.success ? errorResult(parsed.data.id, 'Invalid tracker request.') : null;
+};
 
 const fileResult = (id: string, result: GuestFileProxyResult): HostMessage => (
   result.ok ? okResult(id, result.result) : errorResult(id, result.message, result.code)
@@ -261,6 +313,17 @@ const isHttpUrl = (url: string): boolean => {
   }
 };
 
+const isAppSchemeUrl = (url: string): boolean => {
+  try {
+    return isAppUrlScheme(new URL(url).protocol.slice(0, -1));
+  } catch {
+    return false;
+  }
+};
+
+export const isLinkableUrl = (url: string): boolean => isHttpUrl(url) || isAppSchemeUrl(url);
+const LINK_URL_ERROR = 'URL must be http, https or an app link.';
+
 export const answerGuestMessage = async (
   message: GuestMessage,
   effects: HostBridgeEffects,
@@ -268,31 +331,45 @@ export const answerGuestMessage = async (
   try {
   switch (message.type) {
     case 'workspace-read': return okResult(message.id, effects.workspaceRead(message.payload));
+    case 'project-icon': return okResult(message.id, await effects.getProjectIcon(message.payload.projectId));
     case 'workspace-subscribe': effects.workspaceSubscribe(message.payload); return okResult(message.id);
     case 'workspace-unsubscribe': effects.workspaceUnsubscribe(message.payload.subscriptionId); return okResult(message.id);
     case 'shells-subscribe': effects.shellsSubscribe(message.payload); return okResult(message.id);
     case 'shells-unsubscribe': effects.shellsUnsubscribe(message.payload.subscriptionId); return okResult(message.id);
     case 'shell-output': return okResult(message.id, await effects.shellOutput(message.payload));
     case 'shell-stop': return okResult(message.id, await effects.shellStop(message.payload));
+    case 'knowledge-list': return okResult(message.id, await effects.knowledgeList(message.payload));
+    case 'knowledge-subscribe': effects.knowledgeSubscribe(message.payload); return okResult(message.id);
+    case 'knowledge-unsubscribe': effects.knowledgeUnsubscribe(message.payload.subscriptionId); return okResult(message.id);
+    case 'knowledge-read-plan': return okResult(message.id, await effects.knowledgeReadPlan(message.payload));
+    case 'knowledge-open-plan': await effects.knowledgeOpenPlan(message.payload); return okResult(message.id);
+    case 'microphone-open': await effects.microphoneOpen(message.payload.sampleRate); return okResult(message.id, { opened: true });
+    case 'microphone-close': effects.microphoneClose(); return okResult(message.id);
+    case 'pick-model': return okResult(message.id, { model: await effects.pickModel(message.payload.current ?? null) });
     case 'storage': return okResult(message.id, await effects.storage(message.payload));
     case 'status-controls': effects.setStatusControls(message.payload.controls); return okResult(message.id);
-    case 'open-session': effects.openSession(message.payload.sessionId); return okResult(message.id);
-    // No answer: the pane handles these itself. File editor traffic belongs to
-    // its file channel, not to a request/result pair.
+    case 'open-session': await effects.openSession(message.payload.sessionId, message.payload.messageId); return okResult(message.id);
     case 'hello':
     case 'action-result':
     case 'file-snapshot-result':
     case 'file-change':
     case 'file-save':
     case 'file-unsupported':
+    case 'page-dirty':
     case 'generate-late-listen':
       return null;
     case 'toast':
       effects.toast(message.payload);
       return okResult(message.id);
+    case 'notify': {
+      const outcome = await effects.notify(message.payload);
+      return outcome.ok
+        ? okResult(message.id, outcome.result)
+        : errorResult(message.id, outcome.message, outcome.code);
+    }
     case 'open-url': {
-      if (!isHttpUrl(message.payload.url)) {
-        return errorResult(message.id, 'URL must be http or https.');
+      if (!isHttpUrl(message.payload.url) && !isAppSchemeUrl(message.payload.url)) {
+        return errorResult(message.id, 'URL must be http, https or use a scheme from contributes.urlSchemes.');
       }
       const opened = await effects.openUrl(message.payload.url);
       return opened ? okResult(message.id) : errorResult(message.id, 'Could not open URL.');
@@ -303,10 +380,17 @@ export const answerGuestMessage = async (
         (error: Error) => errorResult(message.id, error.message, 'HOST_REJECTED'),
       );
     case 'open-surface': {
-      if (!isContextPanelMode(message.payload.surfaceId)) {
+      const { surfaceId, options } = message.payload;
+      if (!isContextPanelMode(surfaceId)) {
         return errorResult(message.id, 'Unknown surface.');
       }
-      const opened = effects.openSurface(message.payload.surfaceId);
+      if (options === null) {
+        return errorResult(message.id, 'Expected a Project Knowledge tab or an extension item.');
+      }
+      if (options?.tab !== undefined && surfaceId !== 'notes') {
+        return errorResult(message.id, 'A tab can only be selected in Project Knowledge.');
+      }
+      const opened = await effects.openSurface(surfaceId, options);
       return opened.ok ? okResult(message.id) : errorResult(message.id, opened.message, opened.code);
     }
     case 'clipboard-write': {
@@ -317,15 +401,15 @@ export const answerGuestMessage = async (
       effects.compose(message.payload.text, message.payload.mode ?? 'append');
       return okResult(message.id);
     case 'attach': {
-      if (!isHttpUrl(message.payload.url)) {
-        return errorResult(message.id, 'URL must be http or https.');
+      if (!isLinkableUrl(message.payload.url)) {
+        return errorResult(message.id, LINK_URL_ERROR);
       }
       effects.attach(message.payload);
       return okResult(message.id);
     }
     case 'start-session': {
-      if (!isHttpUrl(message.payload.url)) {
-        return errorResult(message.id, 'URL must be http or https.');
+      if (!isLinkableUrl(message.payload.url)) {
+        return errorResult(message.id, LINK_URL_ERROR);
       }
       const started = await effects.startSession(message.payload);
       if (!started) {
@@ -344,13 +428,17 @@ export const answerGuestMessage = async (
       return okResult(message.id, prompted.result);
     }
     case 'session-link': {
-      if (!isHttpUrl(message.payload.url)) {
-        return errorResult(message.id, 'URL must be http or https.');
+      if (!isLinkableUrl(message.payload.url)) {
+        return errorResult(message.id, LINK_URL_ERROR);
       }
-      const linked = await effects.sessionLink(message.payload);
-      if (!linked.ok) {
-        return errorResult(message.id, linked.message, linked.code);
+      await effects.sessionLink(message.payload);
+      return okResult(message.id);
+    }
+    case 'session-unlink': {
+      if (!isLinkableUrl(message.payload.url)) {
+        return errorResult(message.id, LINK_URL_ERROR);
       }
+      await effects.sessionUnlink(message.payload);
       return okResult(message.id);
     }
     case 'close':
@@ -385,6 +473,15 @@ export const answerGuestMessage = async (
       }
       return okResult(message.id, result.result);
     }
+    case 'tracker': {
+      const request = guestTrackerRequestSchema.safeParse(message.payload);
+      if (!request.success) return errorResult(message.id, 'Invalid tracker request.');
+      const result = await effects.trackerRead(request.data);
+      if (!result.ok) return errorResult(message.id, result.message, result.code);
+      const parsed = guestTrackerResultSchema.safeParse(result.result);
+      if (!parsed.success || parsed.data.op !== request.data.op) return errorResult(message.id, 'Host returned invalid tracker data.');
+      return okResult(message.id, parsed.data);
+    }
     case 'file-read':
       return fileResult(message.id, await effects.file({ op: 'read', path: message.payload.path }));
     case 'file-write':
@@ -407,6 +504,10 @@ export const answerGuestMessage = async (
       const opened = await effects.openCommit(message.payload.sha);
       return opened.ok ? okResult(message.id) : errorResult(message.id, opened.message, opened.code);
     }
+    case 'open-walkthrough': {
+      const opened = await effects.openWalkthrough(message.payload.base);
+      return opened.ok ? okResult(message.id) : errorResult(message.id, opened.message, opened.code);
+    }
     case 'resize':
       effects.resize(message.payload.height);
       return okResult(message.id);
@@ -425,6 +526,20 @@ export const answerGuestMessage = async (
       if (!effects.setPopoverAnchorActive) return errorResult(message.id, 'This host does not support popovers.', 'UNSUPPORTED');
       effects.setPopoverAnchorActive(message.payload.id, message.payload.active);
       return okResult(message.id);
+    case 'opencode-plugin-options-get': {
+      if (!effects.getOpenCodePluginOptions) {
+        return errorResult(message.id, 'This host does not support OpenCode plugin options.', 'UNSUPPORTED');
+      }
+      const result = await effects.getOpenCodePluginOptions();
+      return result.ok ? okResult(message.id, result.result) : errorResult(message.id, result.message, result.code);
+    }
+    case 'opencode-plugin-options-set': {
+      if (!effects.setOpenCodePluginOptions) {
+        return errorResult(message.id, 'This host does not support OpenCode plugin options.', 'UNSUPPORTED');
+      }
+      const result = await effects.setOpenCodePluginOptions(message.payload);
+      return result.ok ? okResult(message.id, result.result) : errorResult(message.id, result.message, result.code);
+    }
   }
   } catch (error) {
     if (!('id' in message)) return null;

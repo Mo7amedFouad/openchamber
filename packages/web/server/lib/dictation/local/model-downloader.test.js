@@ -1,11 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmod, copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { ReadableStream } from 'node:stream/web';
 import sevenZip from '7zip-bin';
 
-import { describeTarFailure } from './model-downloader.js';
+import {
+  describeTarFailure,
+  ensureLocalSttModel,
+  installedLocalSttModelDir,
+  isLocalSttModelInstalled,
+  removeReplacedLocalSttModelDirs,
+} from './model-downloader.js';
 import { getLocalSttModelSpec } from './model-catalog.js';
 
 // Real USTAR archives compressed with Python's bz2 module. Model files contain
@@ -89,7 +96,7 @@ async function runInstaller(archive, modelId = 'parakeet-tdt-0.6b-v3-int8', { pa
       await chmod(physicalDecoderPath, 0o755);
     }
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'path' && key !== 'USE_SYSTEM_7ZA'));
-    const result = spawnSync(process.execPath, ['--input-type=module', '-e', installerScript, modelsDir, modelId, decoderPath, platform], {
+    const result = spawnSync(process.execPath, ['--import', new URL('../../../../scripts/register-server-sources.mjs', import.meta.url).href, '--input-type=module', '-e', installerScript, modelsDir, modelId, decoderPath, platform], {
       cwd: path.resolve(import.meta.dirname, '../../../..'),
       env: { ...env, PATH: binDir },
       encoding: 'utf8',
@@ -115,6 +122,79 @@ describe('describeTarFailure', () => {
     expect(describeTarFailure(2, 'tar: Unexpected EOF in archive\n')).toBe('tar exited with code 2: tar: Unexpected EOF in archive');
     expect(describeTarFailure(1, '')).toBe('tar exited with code 1');
   });
+});
+
+it('downloads a Node fetch body through fromWeb and reports byte progress', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'oc-model-download-'));
+  const modelId = 'parakeet-tdt-0.6b-v3-int8';
+  const spec = getLocalSttModelSpec(modelId);
+  const nativeFetch = globalThis.fetch;
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    const response = await nativeFetch(`data:application/octet-stream;base64,${STT_ARCHIVE.toString('base64')}`);
+    expect(response.body).toBeInstanceOf(ReadableStream);
+    return response;
+  });
+  try {
+    const progress = [];
+    const modelDir = await ensureLocalSttModel({
+      modelsDir: root,
+      modelId,
+      onProgress: (downloadedBytes, totalBytes) => progress.push([downloadedBytes, totalBytes]),
+    });
+    expect(modelDir).toBe(path.join(root, spec.extractedDir));
+    expect(await isLocalSttModelInstalled(root, modelId)).toBe(true);
+    expect(progress.at(-1)).toEqual([STT_ARCHIVE.length, null]);
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(spec.archiveUrl);
+  } finally {
+    fetchMock.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('discards an archive whose checksum does not match and keeps the earlier build', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'oc-model-checksum-'));
+  const modelId = 'parakeet-ultra-int8';
+  const spec = getLocalSttModelSpec(modelId);
+  const earlierDir = path.join(root, spec.replacesDirs[0]);
+  const archivePath = path.join(root, '.downloads', path.basename(new URL(spec.archiveUrl).pathname));
+  try {
+    await mkdir(earlierDir, { recursive: true });
+    for (const file of spec.requiredFiles) {
+      await writeFile(path.join(earlierDir, file), 'earlier build');
+    }
+    await mkdir(path.dirname(archivePath), { recursive: true });
+    await writeFile(archivePath, STT_ARCHIVE);
+
+    await expect(ensureLocalSttModel({ modelsDir: root, modelId })).rejects.toThrow(/does not match its checksum/);
+    expect(await installedLocalSttModelDir(root, modelId)).toBe(earlierDir);
+    await expect(stat(archivePath)).rejects.toThrow();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('deletes the earlier build only once the current build is installed', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'oc-model-builds-'));
+  const modelId = 'parakeet-ultra-int8';
+  const spec = getLocalSttModelSpec(modelId);
+  const install = async (dir) => {
+    await mkdir(path.join(root, dir), { recursive: true });
+    for (const file of spec.requiredFiles) {
+      await writeFile(path.join(root, dir, file), 'model');
+    }
+  };
+  try {
+    await install(spec.replacesDirs[0]);
+    await removeReplacedLocalSttModelDirs(root, modelId);
+    expect(await installedLocalSttModelDir(root, modelId)).toBe(path.join(root, spec.replacesDirs[0]));
+
+    await install(spec.extractedDir);
+    await removeReplacedLocalSttModelDirs(root, modelId);
+    expect(await installedLocalSttModelDir(root, modelId)).toBe(path.join(root, spec.extractedDir));
+    await expect(stat(path.join(root, spec.replacesDirs[0]))).rejects.toThrow();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 it.skipIf(process.platform !== 'linux')('keeps Linux system-tar installation independent of the Windows decoder', async () => {

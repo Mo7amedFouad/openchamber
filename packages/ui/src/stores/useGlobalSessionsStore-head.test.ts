@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
 import { opencodeClient, type SessionPage } from '@/lib/opencode/client';
 import { useSpacesStore } from '@/lib/spaces/spaces-store';
-import { useGlobalSessionsStore } from './useGlobalSessionsStore';
+import { refreshGlobalSessionsWhenShown, useGlobalSessionsStore } from './useGlobalSessionsStore';
 
 const session = (id: string, updated = 1, archived?: number): Session => {
   const time: Session['time'] = { created: 1, updated };
@@ -46,6 +46,29 @@ describe('global session head checks', () => {
     expect(useGlobalSessionsStore.getState().authoritativeSessions?.some((item) => item.id === 'new')).toBe(true);
   });
 
+  test('a list read when shown checks the head while its complete snapshot is young, and reads it all otherwise', async () => {
+    const reads: string[] = [];
+    const original = useGlobalSessionsStore.getState();
+    useGlobalSessionsStore.setState({
+      loadSessions: async () => { reads.push('complete'); return { activeSessions: [], archivedSessions: [] }; },
+      refreshSessionHead: async () => { reads.push('head'); return true; },
+    });
+    try {
+      // No complete snapshot on this runtime yet.
+      await refreshGlobalSessionsWhenShown(60_000);
+      useGlobalSessionsStore.getState().applySnapshot([session('known')], []);
+      await refreshGlobalSessionsWhenShown(60_000);
+      // The same snapshot, older than the caller allows.
+      await refreshGlobalSessionsWhenShown(0);
+      // A failed load leaves nothing to trust.
+      useGlobalSessionsStore.setState({ status: 'error' });
+      await refreshGlobalSessionsWhenShown(60_000);
+      expect(reads).toEqual(['complete', 'head', 'complete', 'complete']);
+    } finally {
+      useGlobalSessionsStore.setState({ loadSessions: original.loadSessions, refreshSessionHead: original.refreshSessionHead });
+    }
+  });
+
   test('continues through wholly new or changed pages and stops at a known unchanged record', async () => {
     useGlobalSessionsStore.getState().applySnapshot([session('known'), session('changed'), session('absent')], []);
     list.mockResolvedValueOnce(page([session('new'), session('changed', 2)], 'second'))
@@ -57,12 +80,52 @@ describe('global session head checks', () => {
     expect(useGlobalSessionsStore.getState().entityById.has('absent')).toBe(true);
   });
 
+  test('a clipped first page fetches the rest of the cached machine rows without waiting for a hint', async () => {
+    const id = '123456abcdef';
+    const directory = `/nodes/${id}/repo`;
+    const mark = { id, reach: 'online', state: 'partial', clipped: true };
+    let received!: () => void;
+    const applied = new Promise<void>((resolve) => { received = resolve; });
+    const stop = useGlobalSessionsStore.subscribe((s) => { if (s.entityById.has('older')) received(); });
+    const home = spyOn(opencodeClient, 'getFilesystemHomeInfo').mockResolvedValue({ home: '/home/user' });
+    list.mockResolvedValueOnce({ ...page([session('hub')]), nodes: [mark] })
+      .mockResolvedValueOnce({ ...page([{ ...session('older'), directory }]), nodes: [{ ...mark, state: 'complete', clipped: false }] });
+    try {
+      await useGlobalSessionsStore.getState().loadSessions();
+      expect(list.mock.calls[1]?.[0]).toMatchObject({ machineId: id, limit: 100 });
+      await applied;
+    } finally { stop(); home.mockRestore(); }
+  });
+
+  test('a cached machine head cannot undo a more recent live turn completion', async () => {
+    const id = '123456abcdef';
+    const directory = `/nodes/${id}/repo`;
+    const live = { ...session('finished', 50), directory, time: { created: 1, updated: 50, idle: 50 } };
+    useGlobalSessionsStore.getState().applySnapshot([live], []);
+    list.mockResolvedValue(page([{ ...session('finished', 49), directory }]));
+    await useGlobalSessionsStore.getState().refreshSessionHead({ machineId: id });
+    expect(useGlobalSessionsStore.getState().entityById.get('finished')?.time.idle).toBe(50);
+  });
+
   test('an empty head preserves the complete cache and its authority snapshot', async () => {
     useGlobalSessionsStore.getState().applySnapshot([session('kept')], []);
     const before = useGlobalSessionsStore.getState();
     list.mockResolvedValue(page([]));
     await useGlobalSessionsStore.getState().refreshSessionHead();
     expect(useGlobalSessionsStore.getState()).toBe(before);
+  });
+
+  test('a machine-ready hint reads its recent slice without replacing other machines or local sessions', async () => {
+    const id = 'a1b2c3d4e5f6';
+    const otherId = '0f0f0f0f0f0f';
+    const directory = `/nodes/${id}/repo`;
+    const existing = { ...session('gone'), directory };
+    const other = { ...session('other'), directory: `/nodes/${otherId}/repo` };
+    useGlobalSessionsStore.getState().applySnapshot([existing, other, session('local')], []);
+    list.mockResolvedValue({ sessions: [{ ...session('arrived'), directory }], cursor: {}, nodes: [{ id, reach: 'online', state: 'complete' }] });
+    await useGlobalSessionsStore.getState().refreshSessionHead({ machineId: id });
+    expect(list.mock.calls[0]?.[0]).toMatchObject({ machineId: id, limit: 100 });
+    expect([...useGlobalSessionsStore.getState().entityById.keys()].sort()).toEqual(['arrived', 'local', 'other']);
   });
 
   test('a successful empty complete snapshot replaces authority and runtime reset retires it', () => {

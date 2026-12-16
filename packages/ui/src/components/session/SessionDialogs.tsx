@@ -16,13 +16,15 @@ import { DirectoryExplorerDialog } from './DirectoryExplorerDialog';
 import { cn, formatPathForDisplay } from '@/lib/utils';
 import type { Session } from '@/lib/opencode/model';
 import type { WorktreeMetadata } from '@/types/worktree';
-import { canDeleteWorktreeBranch, canDeleteWorktreeWithoutConfirm, getWorktreeStatus } from '@/lib/worktrees/worktreeStatus';
+import { canDeleteWorktreeBranch, canDeleteWorktreeWithoutConfirm, checkUncommittedChanges, getWorktreeStatus, type UncommittedChangesCheck } from '@/lib/worktrees/worktreeStatus';
 import { getWorktreeDisplayName, removeProjectWorktree } from '@/lib/worktrees/worktreeManager';
 import { leaveFinishedSessions } from '@/lib/sessionTabs';
 import { checkoutHoldsDirectory } from '@/lib/worktrees/worktreePaths';
-import { archiveSessionsThenRemoveWorktree, deleteWithoutTeardownToast, isWorktreeTeardownFailure } from '@/lib/worktrees/worktreeRemovalFlow';
-import { clearWorktreeRemoval, markWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
-import { withSessionsNowInWorktree } from '@/lib/worktrees/worktreeUse';
+import { deleteWithoutTeardownToast, isWorktreeTeardownFailure } from '@/lib/worktrees/worktreeRemovalFlow';
+import { describeWorktreeKeepError, moveWorktreeSessionsThenRemove } from '@/lib/worktrees/sessionWorktreeMove';
+import { markWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
+import { archiveWorktreeSessionsThenRemove, readSessionsInWorktree, subscribeSessionsInWorktree, withSessionsNowInWorktree } from '@/lib/worktrees/worktreeUse';
+import { useSyncRuntime } from '@/sync/sync-context';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import * as sessionActions from '@/sync/session-actions';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
@@ -58,14 +60,15 @@ type DeleteDialogState = {
 export const SessionDialogs: React.FC = () => {
     const { t } = useI18n();
     const { git, sourceControl } = useRuntimeAPIs();
+    const { childStores } = useSyncRuntime();
     const [isDirectoryDialogOpen, setIsDirectoryDialogOpen] = React.useState(false);
     const [deleteDialog, setDeleteDialog] = React.useState<DeleteDialogState | null>(null);
     const [deleteDialogSummaries, setDeleteDialogSummaries] = React.useState<Array<{ session: Session; metadata: WorktreeMetadata }>>([]);
     const [deleteDialogShouldRemoveRemote, setDeleteDialogShouldRemoveRemote] = React.useState(false);
     const [deleteDialogShouldDeleteLocalBranch, setDeleteDialogShouldDeleteLocalBranch] = React.useState(false);
+    const [deleteDialogShouldKeepSessions, setDeleteDialogShouldKeepSessions] = React.useState(false);
     const [isProcessingDelete, setIsProcessingDelete] = React.useState(false);
-    const [hasCompletedDirtyCheck, setHasCompletedDirtyCheck] = React.useState(false);
-    const [dirtyWorktreePaths, setDirtyWorktreePaths] = React.useState<Set<string>>(new Set());
+    const [uncommittedCheck, setUncommittedCheck] = React.useState<UncommittedChangesCheck['outcome'] | 'checking'>('checking');
 
     const getWorktreeMetadata = useSessionUIStore((s) => s.getWorktreeMetadata);
     const setNewSessionDraftTarget = useSessionUIStore((s) => s.setNewSessionDraftTarget);
@@ -99,10 +102,6 @@ export const SessionDialogs: React.FC = () => {
         return { id: match?.id ?? `path:${fallbackPath}`, path: fallbackPath };
     }, [projectDirectory, projects]);
 
-    const hasDirtyWorktrees = hasCompletedDirtyCheck && dirtyWorktreePaths.size > 0;
-
-    // The branch toggles appear only once the check allows them, so a
-    // worktree on the default branch never offers deleting it.
     const [canDeleteBranch, setCanDeleteBranch] = React.useState(false);
     const branchCheckWorktree = deleteDialog?.mode === 'worktree'
         ? deleteDialog.worktree ?? deleteDialogSummaries[0]?.metadata ?? null
@@ -147,8 +146,16 @@ export const SessionDialogs: React.FC = () => {
     const removeRemoteOptionDisabled =
         isProcessingDelete || !isWorktreeDelete || !canRemoveRemoteBranches;
     const deleteLocalOptionDisabled = isProcessingDelete || !isWorktreeDelete;
+    const keepCandidatePath = isWorktreeDelete ? branchCheckPath : undefined;
+    const subscribeKeepSessions = React.useCallback((notify: () => void) => (
+        keepCandidatePath ? subscribeSessionsInWorktree(childStores, notify, keepCandidatePath) : () => {}
+    ), [childStores, keepCandidatePath]);
+    const keepSessionCount = React.useSyncExternalStore(
+        subscribeKeepSessions,
+        () => (keepCandidatePath ? readSessionsInWorktree(childStores, keepCandidatePath).length : 0),
+    );
+    const keepSessions = deleteDialogShouldKeepSessions && keepSessionCount > 0;
 
-    // Session loading is handled by sync bootstrap — no manual loadSessions needed.
 
     const openDeleteDialog = React.useCallback((payload: { sessions: Session[]; dateLabel?: string; mode?: 'session' | 'worktree'; worktree?: WorktreeMetadata | null }) => {
         setDeleteDialog({
@@ -164,9 +171,9 @@ export const SessionDialogs: React.FC = () => {
         setDeleteDialogSummaries([]);
         setDeleteDialogShouldRemoveRemote(false);
         setDeleteDialogShouldDeleteLocalBranch(false);
+        setDeleteDialogShouldKeepSessions(false);
         setIsProcessingDelete(false);
-        setHasCompletedDirtyCheck(false);
-        setDirtyWorktreePaths(new Set());
+        setUncommittedCheck('checking');
     }, []);
 
     const deleteSessionsWithoutDialog = React.useCallback(async (payload: { sessions: Session[]; dateLabel?: string }) => {
@@ -218,17 +225,19 @@ export const SessionDialogs: React.FC = () => {
         });
     }, []);
 
+    const deleteDialogSessions = deleteDialog?.sessions;
+    const deleteDialogWorktreePath = deleteDialog?.worktree?.path;
     React.useEffect(() => {
-        if (!deleteDialog) {
+        if (!deleteDialogSessions) {
             setDeleteDialogSummaries([]);
             setDeleteDialogShouldRemoveRemote(false);
             setDeleteDialogShouldDeleteLocalBranch(false);
-            setHasCompletedDirtyCheck(false);
-            setDirtyWorktreePaths(new Set());
+            setDeleteDialogShouldKeepSessions(false);
+            setUncommittedCheck('checking');
             return;
         }
 
-        const summaries = deleteDialog.sessions
+        const summaries = deleteDialogSessions
             .map((session) => {
                 const metadata = getWorktreeMetadata(session.id);
                 return metadata ? { session, metadata } : null;
@@ -237,64 +246,41 @@ export const SessionDialogs: React.FC = () => {
 
         setDeleteDialogSummaries(summaries);
         setDeleteDialogShouldRemoveRemote(false);
-        setHasCompletedDirtyCheck(false);
-        setDirtyWorktreePaths(new Set());
+        setUncommittedCheck('checking');
 
-        const metadataByPath = new Map<string, WorktreeMetadata>();
-        if (deleteDialog.worktree?.path) {
-            metadataByPath.set(normalizeProjectDirectory(deleteDialog.worktree.path), deleteDialog.worktree);
-        }
-        summaries.forEach(({ metadata }) => {
-            if (metadata.path) {
-                metadataByPath.set(normalizeProjectDirectory(metadata.path), metadata);
+        const pathByKey = new Map<string, string>();
+        [deleteDialogWorktreePath, ...summaries.map(({ metadata }) => metadata.path)].forEach((path) => {
+            if (path) {
+                pathByKey.set(normalizeProjectDirectory(path), path);
             }
         });
 
-        if (metadataByPath.size === 0) {
-            setHasCompletedDirtyCheck(true);
+        if (pathByKey.size === 0) {
+            setUncommittedCheck('clean');
             return;
         }
 
         let cancelled = false;
 
         (async () => {
-            const statusByPath = new Map<string, WorktreeMetadata['status']>();
-            const nextDirtyPaths = new Set<string>();
-
-            await Promise.all(
-                Array.from(metadataByPath.entries()).map(async ([pathKey, metadata]) => {
-                    try {
-                        const status = await getWorktreeStatus(metadata.path);
-                        statusByPath.set(pathKey, status);
-                        if (status?.isDirty) {
-                            nextDirtyPaths.add(pathKey);
-                        }
-                    } catch {
-                        if (metadata.status) {
-                            statusByPath.set(pathKey, metadata.status);
-                            if (metadata.status.isDirty) {
-                                nextDirtyPaths.add(pathKey);
-                            }
-                        }
-                    }
-                })
-            ).catch((error) => {
-                console.warn('Failed to inspect worktree status before deletion:', error);
-            });
+            const check = await checkUncommittedChanges(pathByKey.values());
 
             if (cancelled) {
                 return;
             }
 
-            setDirtyWorktreePaths(nextDirtyPaths);
-            setHasCompletedDirtyCheck(true);
+            const statusFor = (path: string) => {
+                const checkedPath = pathByKey.get(normalizeProjectDirectory(path));
+                return checkedPath ? check.statusByPath.get(checkedPath) : undefined;
+            };
+
+            setUncommittedCheck(check.outcome);
 
             setDeleteDialog((prev) => {
                 if (!prev?.worktree?.path) {
                     return prev;
                 }
-                const pathKey = normalizeProjectDirectory(prev.worktree.path);
-                const nextStatus = statusByPath.get(pathKey);
+                const nextStatus = statusFor(prev.worktree.path);
                 if (!nextStatus) {
                     return prev;
                 }
@@ -318,8 +304,7 @@ export const SessionDialogs: React.FC = () => {
 
             setDeleteDialogSummaries((prev) =>
                 prev.map((entry) => {
-                    const pathKey = normalizeProjectDirectory(entry.metadata.path);
-                    const nextStatus = statusByPath.get(pathKey);
+                    const nextStatus = statusFor(entry.metadata.path);
                     if (!nextStatus) {
                         return entry;
                     }
@@ -334,7 +319,7 @@ export const SessionDialogs: React.FC = () => {
         return () => {
             cancelled = true;
         };
-    }, [deleteDialog, getWorktreeMetadata]);
+    }, [deleteDialogSessions, deleteDialogWorktreePath, getWorktreeMetadata]);
 
     React.useEffect(() => {
         if (!canRemoveRemoteBranches) {
@@ -347,39 +332,31 @@ export const SessionDialogs: React.FC = () => {
         deleteLocalBranch: boolean,
         toastId: string | number | undefined,
         skipTeardown: boolean,
+        discardChanges: boolean,
     ): Promise<boolean> => {
         const shouldRemoveRemote = deleteDialogShouldRemoveRemote && canRemoveRemoteBranches;
         const projectRef = getProjectRefForWorktree(worktree);
         const normalizedWorktreePath = normalizeProjectDirectory(worktree.path);
         const normalizedProjectPath = normalizeProjectDirectory(projectRef.path);
         try {
-            await removeProjectWorktree(
-                projectRef,
-                worktree,
-                {
-                    deleteRemoteBranch: shouldRemoveRemote,
-                    deleteLocalBranch,
-                    remoteName: worktree.status?.upstream?.split('/')[0]?.trim(),
-                    network: {
-                        git,
-                        sourceControl,
-                    },
-                    skipTeardown,
-                }
-            );
+            const removedHere = await removeProjectWorktree(projectRef, worktree, {
+                deleteRemoteBranch: shouldRemoveRemote,
+                deleteLocalBranch,
+                remoteName: worktree.status?.upstream?.split('/')[0]?.trim(),
+                network: { git, sourceControl },
+                skipTeardown,
+                discardChanges,
+            });
 
-            // A directory inside the removed checkout, such as `<worktree>/sub`, goes with it.
             const isInRemovedWorktree = (directory: string): boolean => Boolean(
                 normalizedWorktreePath
                 && directory
                 && checkoutHoldsDirectory(normalizedWorktreePath, directory)
             );
-            // Read now, not when the delete started: a teardown can run for
-            // minutes, and "Delete without teardown" can come much later.
             const newSessionDraft = useSessionUIStore.getState().newSessionDraft;
             const draftDirectory = normalizeProjectDirectory(newSessionDraft?.directoryOverride);
             if (
-                newSessionDraft?.open
+                removedHere && newSessionDraft?.open
                 && isInRemovedWorktree(draftDirectory)
                 && normalizedProjectPath
             ) {
@@ -390,13 +367,12 @@ export const SessionDialogs: React.FC = () => {
                 }, { force: true });
             }
 
-            if (isInRemovedWorktree(normalizeProjectDirectory(useDirectoryStore.getState().currentDirectory)) && normalizedProjectPath) {
+            if (removedHere && isInRemovedWorktree(normalizeProjectDirectory(useDirectoryStore.getState().currentDirectory)) && normalizedProjectPath) {
                 useDirectoryStore.getState().setDirectory(normalizedProjectPath, { showOverlay: false });
             }
 
             return true;
         } catch (error) {
-            // The caller's toast offers to delete without the teardown.
             if (error instanceof Error && isWorktreeTeardownFailure(error)) throw error;
             toast.error(t('sessions.sidebar.sessionDialogs.worktree.errorRemoveTitle'), {
                 id: toastId,
@@ -406,24 +382,40 @@ export const SessionDialogs: React.FC = () => {
         }
     }, [canRemoveRemoteBranches, deleteDialogShouldRemoveRemote, getProjectRefForWorktree, git, setDraftBootstrapPendingDirectory, setNewSessionDraftTarget, sourceControl, t]);
 
-    // Runs after the dialog closes so a slow removal cannot hold the UI. The
-    // sessions are archived while their folder still exists, and come back if
-    // the removal fails (`archiveSessionsThenRemoveWorktree`).
     const removeSelectedWorktreeInBackground = React.useCallback((
         worktree: WorktreeMetadata,
         sessionIds: string[],
-        deleteLocalBranch: boolean
+        deleteLocalBranch: boolean,
+        keepSessionsInProject: boolean,
+        discardChanges = false,
     ): Promise<void> => {
         const shouldRemoveRemote = deleteDialogShouldRemoveRemote && canRemoveRemoteBranches;
-        // `skipTeardown` only from the failure toast; the same options otherwise.
         const run = async (skipTeardown: boolean, attemptSessionIds: string[]): Promise<void> => {
             const toastId = toast.loading(t('sessions.sidebar.sessionDialogs.worktree.removingTitle', { name: getWorktreeDisplayName(worktree) }));
-            // The row shows it from here, through archiving the sessions too.
-            markWorktreeRemoving(worktree.path);
+            const removal = markWorktreeRemoving(worktree.path);
             try {
-                const result = await archiveSessionsThenRemoveWorktree({
+                if (keepSessionsInProject) {
+                    const readSessions = () => readSessionsInWorktree(childStores, worktree.path);
+                    const keptIds = readSessions().map((session) => session.id);
+                    const kept = await moveWorktreeSessionsThenRemove({
+                        worktreePath: worktree.path,
+                        projectDirectory: getProjectRefForWorktree(worktree).path,
+                        readSessions,
+                        removeWorktree: () => removeSelectedWorktree(worktree, deleteLocalBranch, toastId, skipTeardown, discardChanges),
+                    });
+                    if (!kept.removed) return;
+                    if (removal.isCurrent()) leaveFinishedSessions(keptIds, { projectId: getProjectRefForWorktree(worktree).id });
+                    toast.success(shouldRemoveRemote
+                        ? t('sessions.sidebar.sessionDialogs.worktree.removedWithRemote')
+                        : t('sessions.sidebar.sessionDialogs.worktree.removed'), {
+                        id: toastId,
+                        description: renderToastDescription(getWorktreeDisplayName(worktree)),
+                    });
+                    return;
+                }
+                const result = await archiveWorktreeSessionsThenRemove(worktree.path, {
                     sessionIds: attemptSessionIds,
-                    removeWorktree: () => removeSelectedWorktree(worktree, deleteLocalBranch, toastId, skipTeardown),
+                    removeWorktree: () => removeSelectedWorktree(worktree, deleteLocalBranch, toastId, skipTeardown, discardChanges),
                     restoreSessions: (ids) => unarchiveSessions(ids, { undo: true }),
                     archiveSessions: async (ids) => {
                         if (ids.length === 1) {
@@ -436,9 +428,7 @@ export const SessionDialogs: React.FC = () => {
                     },
                 });
                 if (!result.removed) return;
-                // The removed work leaves the working set: its sessions' tabs
-                // close and the app moves off them, as Done does.
-                leaveFinishedSessions(attemptSessionIds, { projectId: getProjectRefForWorktree(worktree).id });
+                if (removal.isCurrent()) leaveFinishedSessions(attemptSessionIds, { projectId: getProjectRefForWorktree(worktree).id });
 
                 toast.success(shouldRemoveRemote
                     ? t('sessions.sidebar.sessionDialogs.worktree.removedWithRemote')
@@ -458,22 +448,22 @@ export const SessionDialogs: React.FC = () => {
             } catch (error) {
                 toast.error(t('sessions.sidebar.sessionDialogs.worktree.errorRemoveTitle'), {
                     id: toastId,
-                    description: renderToastDescription(error instanceof Error ? error.message : t('sessions.sidebar.dialogs.deleteResult.tryAgain')),
+                    description: renderToastDescription(error instanceof Error
+                        ? describeWorktreeKeepError(error, t) ?? error.message
+                        : t('sessions.sidebar.dialogs.deleteResult.tryAgain')),
                     ...(error instanceof Error
                         ? deleteWithoutTeardownToast(error, t('sessions.sidebar.sessionDialogs.worktree.deleteWithoutTeardown'), () => {
                             void run(true, withSessionsNowInWorktree(attemptSessionIds, worktree.path));
-                        })
+                        }, removal.isCurrent)
                         : undefined),
                 });
             } finally {
-                clearWorktreeRemoval(worktree.path);
+                removal.clear();
             }
         };
         return run(false, sessionIds);
-    }, [archiveSession, archiveSessions, canRemoveRemoteBranches, deleteDialogShouldRemoveRemote, getProjectRefForWorktree, removeSelectedWorktree, t, unarchiveSessions]);
+    }, [archiveSession, archiveSessions, canRemoveRemoteBranches, childStores, deleteDialogShouldRemoveRemote, getProjectRefForWorktree, removeSelectedWorktree, t, unarchiveSessions]);
 
-    // Paths whose quick delete is being checked or removed, so a repeated
-    // Shift+click cannot remove the same worktree twice.
     const quickDeletePathsRef = React.useRef<Set<string>>(new Set());
 
     const deleteWorktreeWithoutDialogIfSafe = React.useCallback(async (
@@ -486,13 +476,12 @@ export const SessionDialogs: React.FC = () => {
         }
         quickDeletePathsRef.current.add(pathKey);
         try {
-            // A failed check counts as unsafe: the dialog shows what it can.
             const status = await getWorktreeStatus(worktree.path).catch(() => undefined);
             if (!canDeleteWorktreeWithoutConfirm(status)) {
                 openDeleteDialog({ sessions, mode: 'worktree', worktree });
                 return;
             }
-            await removeSelectedWorktreeInBackground(worktree, sessions.map((session) => session.id), true);
+            await removeSelectedWorktreeInBackground(worktree, sessions.map((session) => session.id), true, false);
         } finally {
             quickDeletePathsRef.current.delete(pathKey);
         }
@@ -513,7 +502,7 @@ export const SessionDialogs: React.FC = () => {
     }, [openDeleteDialog, showDeletionDialog, deleteSessionsWithoutDialog, deleteWorktreeWithoutDialogIfSafe]);
 
     const handleConfirmDelete = React.useCallback(async () => {
-        if (!deleteDialog) {
+        if (!deleteDialog || (isWorktreeDelete && uncommittedCheck === 'checking')) {
             return;
         }
         setIsProcessingDelete(true);
@@ -532,6 +521,8 @@ export const SessionDialogs: React.FC = () => {
                     selectedWorktree,
                     deleteDialog.sessions.map((session) => session.id),
                     deleteDialogShouldDeleteLocalBranch && canDeleteBranch,
+                    keepSessions,
+                    uncommittedCheck === 'dirty' || uncommittedCheck === 'failed',
                 );
                 closeDeleteDialog();
                 return;
@@ -601,15 +592,21 @@ export const SessionDialogs: React.FC = () => {
         deleteSessions,
         closeDeleteDialog,
         isWorktreeDelete,
+        keepSessions,
         removeSelectedWorktreeInBackground,
         t,
+        uncommittedCheck,
     ]);
 
     const targetWorktree = deleteDialog?.worktree ?? deleteDialogSummaries[0]?.metadata ?? null;
     let deleteDialogDescription = '';
     if (deleteDialog?.mode === 'worktree') {
         const sessionCount = deleteDialog.sessions.length;
-        if (sessionCount === 0) {
+        if (keepSessions) {
+            deleteDialogDescription = keepSessionCount === 1
+                ? t('sessions.sidebar.dialogs.worktreeDelete.descriptionOneLinkedKept', { count: keepSessionCount })
+                : t('sessions.sidebar.dialogs.worktreeDelete.descriptionManyLinkedKept', { count: keepSessionCount });
+        } else if (sessionCount === 0) {
             deleteDialogDescription = t('sessions.sidebar.dialogs.worktreeDelete.descriptionNoLinked');
         } else if (sessionCount === 1) {
             deleteDialogDescription = t('sessions.sidebar.dialogs.worktreeDelete.descriptionOneLinked', { count: sessionCount });
@@ -686,7 +683,7 @@ export const SessionDialogs: React.FC = () => {
             {isWorktreeDelete ? (
                 <div className="oc-tile space-y-2 rounded-lg p-3">
                     <div className="flex items-center gap-2">
-                        <Icon name="git-branch" className="h-4 w-4 text-muted-foreground" />
+                        <Icon name="worktree" className="h-4 w-4 text-muted-foreground" />
                         <span className="typography-meta font-medium text-foreground">{t('sessions.sidebar.sessionDialogs.worktree.label')}</span>
                         {targetWorktree?.label ? (
                             <span className="typography-micro text-muted-foreground">{targetWorktree.label}</span>
@@ -697,8 +694,11 @@ export const SessionDialogs: React.FC = () => {
                             ? formatPathForDisplay(targetWorktree.path, homeDirectory)
                             : t('sessions.sidebar.sessionDialogs.worktree.pathUnavailable')}
                     </p>
-                    {hasDirtyWorktrees && (
+                    {uncommittedCheck === 'dirty' && (
                         <p className="typography-micro text-status-warning">{t('sessions.sidebar.sessionDialogs.worktree.uncommittedWarning')}</p>
+                    )}
+                    {uncommittedCheck === 'failed' && (
+                        <p className="typography-micro text-status-warning">{t('sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning')}</p>
                     )}
 
                 </div>
@@ -770,9 +770,37 @@ export const SessionDialogs: React.FC = () => {
         </button>
     ) : null;
 
+    const keepSessionsAction = isWorktreeDelete && keepSessionCount > 0 ? (
+        <button
+            type="button"
+            onClick={() => {
+                if (isProcessingDelete) {
+                    return;
+                }
+                setDeleteDialogShouldKeepSessions((prev) => !prev);
+            }}
+            disabled={isProcessingDelete}
+            aria-pressed={deleteDialogShouldKeepSessions}
+            className={cn(
+                'flex items-center gap-2 rounded-md px-2 py-1 text-sm text-muted-foreground transition-colors',
+                isProcessingDelete
+                    ? 'cursor-not-allowed opacity-60'
+                    : 'hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+            )}
+        >
+            {deleteDialogShouldKeepSessions ? (
+                <Icon name="checkbox" className="size-4 text-primary" />
+            ) : (
+                <Icon name="checkbox-blank" className="size-4" />
+            )}
+            {t('sessions.sidebar.sessionDialogs.actions.keepSessions')}
+        </button>
+    ) : null;
+
     const deleteDialogActions = isWorktreeDelete ? (
         <div className="flex w-full items-center justify-between gap-3">
             <div className="flex flex-col items-start gap-1">
+                {keepSessionsAction}
                 {deleteLocalBranchAction}
                 {deleteRemoteBranchAction}
             </div>
@@ -780,10 +808,12 @@ export const SessionDialogs: React.FC = () => {
                 <Button variant="ghost" onClick={closeDeleteDialog} disabled={isProcessingDelete}>
                     {t('sessions.sidebar.dialogs.cancel')}
                 </Button>
-                <Button variant="destructive" onClick={handleConfirmDelete} disabled={isProcessingDelete}>
+                <Button variant="destructive" onClick={handleConfirmDelete} disabled={isProcessingDelete || uncommittedCheck === 'checking'}>
                     {isProcessingDelete
                         ? t('sessions.sidebar.sessionDialogs.actions.deleting')
-                        : t('sessions.sidebar.sessionDialogs.actions.deleteWorktree')}
+                        : uncommittedCheck === 'failed'
+                            ? t('sessions.sidebar.sessionDialogs.actions.deleteAnyway')
+                            : t('sessions.sidebar.sessionDialogs.actions.deleteWorktree')}
                 </Button>
             </div>
         </div>

@@ -55,6 +55,24 @@ const readStoredPasskey = (storeFile) => {
   return store.passkeys[0];
 };
 
+describe('ui-passkeys stored transports', () => {
+  it('preserves unrecognized transport strings when generating WebAuthn options', async () => {
+    const transports = ['usb', 'future-transport'];
+    const storeFile = createStoreFile([passkey({ transports: [...transports, null, 123] })]);
+    const controller = createController(storeFile);
+
+    try {
+      const authentication = await controller.beginAuthentication(requestFor());
+      expect(authentication.optionsJSON.allowCredentials[0].transports).toEqual(transports);
+
+      const registration = await controller.beginRegistration(requestFor());
+      expect(registration.optionsJSON.excludeCredentials[0].transports).toEqual(transports);
+    } finally {
+      controller.dispose();
+    }
+  });
+});
+
 describe('ui-passkeys rename', () => {
   it('lists the auto-generated name with no custom label', () => {
     const storeFile = createStoreFile([passkey()]);
@@ -163,5 +181,19 @@ describe('ui-passkeys rename', () => {
     }
 
     expect(thrown?.statusCode).toBe(400);
+  });
+});
+
+describe('ui-passkeys account binding', () => {
+  it('keeps the account a passkey was added under and reads older passkeys as unbound', () => {
+    const storeFile = createStoreFile([
+      passkey({ id: 'account-key', accountId: 'acc-1', accessEpoch: 3 }),
+      passkey({ id: 'password-key' }),
+    ]);
+    createController(storeFile).renamePasskey(requestFor(), 'password-key', 'Office laptop');
+
+    const stored = JSON.parse(fs.readFileSync(storeFile, 'utf8')).passkeys;
+    expect(stored.find((item) => item.id === 'account-key')).toMatchObject({ accountId: 'acc-1', accessEpoch: 3 });
+    expect(stored.find((item) => item.id === 'password-key')).toMatchObject({ accountId: null, accessEpoch: null });
   });
 });

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { SettingsPageSlug } from './metadata';
+import { useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 import { getAvailableSettingsAnchorPages, SETTINGS_ANCHOR_PAGES, type SettingsSearchAvailabilityContext } from './search';
 
 const STORAGE_KEY = 'openchamber.settings.newBadgeSeen.v1';
@@ -31,11 +32,6 @@ const saveSeenAnchors = (anchorIds: readonly string[]): void => {
   }
 };
 
-/**
- * The anchors this client already knows. A client with no baseline is seeding
- * one for the first time, so the build's own anchors are what it knows; that is
- * what keeps a fresh install free of badges.
- */
 const loadOrSeedBaseline = (): Set<string> => {
   const known = loadSeenAnchors();
   if (known.size > 0) return known;
@@ -45,15 +41,10 @@ const loadOrSeedBaseline = (): Set<string> => {
 };
 
 type NewSettingsBadgeState = {
-  /** The anchors that were new when this client loaded the badge. */
   readonly newAnchors: ReadonlySet<string>;
   readonly pendingAnchors: ReadonlySet<string>;
 };
 
-/**
- * What this client has not seen yet: the anchors the running build has that its
- * baseline lacks, whatever number of releases that spans.
- */
 const buildState = (): NewSettingsBadgeState => {
   const known = loadOrSeedBaseline();
 
@@ -65,11 +56,6 @@ const buildState = (): NewSettingsBadgeState => {
   return { newAnchors, pendingAnchors: newAnchors };
 };
 
-/**
- * Resolved once and kept in memory: deciding what is new walks the whole search
- * table, and the answer only changes when the user acknowledges it. Reading it
- * again on every row render would repeat that walk for nothing.
- */
 let state: NewSettingsBadgeState | null = null;
 
 const resolveState = (): NewSettingsBadgeState => {
@@ -77,25 +63,21 @@ const resolveState = (): NewSettingsBadgeState => {
   return state;
 };
 
-/** Whether the control at `anchorId` is new to this client. Unknown anchors never are. */
-export const isNewSetting = (anchorId: string): boolean => resolveState().newAnchors.has(anchorId);
+const isUnannounced = (anchorId: string): boolean => {
+  if (SETTINGS_ANCHOR_PAGES.get(anchorId) !== 'account') return false;
+  const status = useOpenChamberAccountStore.getState().status;
+  return !(status?.available && status.production);
+};
 
-/** The pages whose nav item still carries the badge, in search-table order. */
+export const isNewSetting = (anchorId: string): boolean => resolveState().newAnchors.has(anchorId) && !isUnannounced(anchorId);
+
 export const getNewSettingPages = (ctx: SettingsSearchAvailabilityContext): SettingsPageSlug[] => {
   const pending = resolveState().pendingAnchors;
   return [...new Set([...getAvailableSettingsAnchorPages(ctx)]
-    .filter(([anchorId]) => pending.has(anchorId))
+    .filter(([anchorId]) => pending.has(anchorId) && !isUnannounced(anchorId))
     .map(([, page]) => page))];
 };
 
-/**
- * Acknowledge one page: the baseline moves past that page's anchors, and the
- * pages the user has not opened keep their badge.
- *
- * `newAnchors` keeps the answer resolved at load, so the page the user just
- * opened still shows which of its controls are new; the next load reads the
- * moved baseline and shows none of them.
- */
 export const acknowledgeNewSettingPage = (page: SettingsPageSlug, ctx: SettingsSearchAvailabilityContext): void => {
   const current = resolveState();
   if (!getNewSettingPages(ctx).includes(page)) return;
@@ -115,7 +97,6 @@ export const acknowledgeNewSettingPage = (page: SettingsPageSlug, ctx: SettingsS
   };
 };
 
-/** Drop the resolved answer so the next read rebuilds it. Tests use it after writing storage directly. */
 export const resetNewSettingsBadgeCacheForTests = (): void => {
   state = null;
 };

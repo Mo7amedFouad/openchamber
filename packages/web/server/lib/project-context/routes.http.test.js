@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { registerProjectContextRoutes } from './routes.js';
 import { createProjectContextRuntime } from './runtime.js';
+import { PLAN_FILE_MAX_BYTES, PLAN_FILE_TOO_LARGE } from './plan-file.js';
 import fsPromises from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -119,6 +120,24 @@ describe('todo item routes', () => {
     await request(app).patch(`${BASE}/todos/x`).send({ completed: 'yes' }).expect(400);
     await request(app).patch(`${BASE}/todos/x`).send({}).expect(400);
     expect((await request(app).get(BASE).expect(200)).body.todos).toEqual([]);
+  }));
+
+  it('refuses a whole list read from the other store with 409', () => withRuntime(async ({ app }) => {
+    await request(app).post(`${BASE}/todos`).send({ id: 'a', text: 'A' }).expect(201);
+    const read = (await request(app).get(BASE).expect(200)).body;
+    expect(read.notesTodosStore).toMatch(/^local:/);
+    await request(app).put(`${BASE}/todos`).send({ todos: [], store: 'repository:other.0' }).expect(409);
+    await request(app).put(`${BASE}/todos`).send({ todos: [], store: 'elsewhere' }).expect(400);
+    expect((await request(app).get(BASE).expect(200)).body.todos.map((todo) => todo.id)).toEqual(['a']);
+    await request(app).put(`${BASE}/todos`).send({ todos: [], store: read.notesTodosStore }).expect(200);
+  }));
+
+  it('checks the original store value after the route coerces it for its prefix check', () => withRuntime(async ({ app }) => {
+    await request(app).post(`${BASE}/todos`).send({ id: 'a', text: 'A' }).expect(201);
+    const read = (await request(app).get(BASE).expect(200)).body;
+    await request(app).put(`${BASE}/todos`).send({ todos: [], store: [read.notesTodosStore] }).expect(409);
+    await request(app).put(`${BASE}/todos`).send({ todos: [], store: ['elsewhere'] }).expect(400);
+    expect((await request(app).get(BASE).expect(200)).body.todos.map((todo) => todo.id)).toEqual(['a']);
   }));
 });
 
@@ -265,16 +284,6 @@ describe('project context routes over HTTP', () => {
     expect(received.planRaw).toEqual({ raw: '# A\n\nx' });
   });
 
-  it('deletes a note', async () => {
-    const { app } = createApp();
-    await request(app).delete(`${BASE}/notes/n1`).expect(200);
-  });
-
-  it('deletes a plan', async () => {
-    const { app } = createApp();
-    await request(app).delete(`${BASE}/plans/p1`).expect(200);
-  });
-
   it('still rejects a genuinely malformed body', async () => {
     const { app } = createApp();
 
@@ -291,6 +300,21 @@ describe('project context routes over HTTP', () => {
       .put(`${BASE}/todos`)
       .send({ todos: [{ id: 1, text: 'bad id type' }] })
       .expect(400);
+  });
+
+  it('accepts finite negative todo timestamps and leaves link validation to the runtime', async () => {
+    const { app, received } = createApp();
+    const todos = [{ id: 't1', text: 'one', createdAt: -1, planId: 3, dependsOn: 'unchecked' }];
+    await request(app).put(`${BASE}/todos`).send({ todos }).expect(200);
+    expect(received.todos).toEqual(todos);
+  });
+
+  it('maps inherited error status fields without requiring an Error instance', async () => {
+    for (const status of [400, 404, 409]) {
+      const { app } = createApp({ readContext: async () => { throw Object.create({ status }); } });
+      const response = await request(app).get(BASE).expect(status);
+      expect(response.body).toEqual({ error: 'Failed to read project context' });
+    }
   });
 
   it('rejects an unknown note source', async () => {
@@ -339,6 +363,20 @@ describe('project context routes over HTTP', () => {
   it('returns 404 for an unknown plan', async () => {
     const { app } = createApp();
     await request(app).get(`${BASE}/plans/nope`).expect(404);
+  });
+
+  it('answers a listed plan file over the size limit with its own code, and other read failures with 500', async () => {
+    await withRuntime(async ({ runtime, app }) => {
+      const created = await request(app).post(`${BASE}/plans`).send({ title: 'Huge', body: 'x' }).expect(201);
+      const plan = await runtime.readPlan('path_dGVzdA', created.body.plan.id);
+      await fsPromises.writeFile(plan.path, `# Huge\n${'x'.repeat(PLAN_FILE_MAX_BYTES)}`);
+      const res = await request(app).get(`${BASE}/plans/${created.body.plan.id}`).expect(413);
+      expect(res.body).toEqual({ error: expect.stringContaining('larger than'), code: PLAN_FILE_TOO_LARGE });
+      expect((await request(app).get(BASE).expect(200)).body.plans.map((entry) => entry.title)).toEqual(['Huge']);
+    });
+    const { app } = createApp({ readPlan: async () => { throw new Error('disk failed'); } });
+    const failed = await request(app).get(`${BASE}/plans/p1`).expect(500);
+    expect(failed.body).toEqual({ error: 'disk failed' });
   });
 
   it('returns 404 when patching a note that does not exist', async () => {

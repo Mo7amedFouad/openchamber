@@ -1,13 +1,12 @@
 import * as vscode from 'vscode';
 
-type MachineSettingKey = 'apiUrl' | 'opencodeBinary';
+const defaults = { apiUrl: '', opencodeBinary: '', useSharedOpenCodeService: false };
+type MachineSettingKey = keyof typeof defaults;
 
-// `globalLocalValue` and `globalRemoteValue` are missing from `@types/vscode`
-// and from older VS Code builds such as 1.95.
 type MachineSettingLevels = {
-  globalLocalValue?: string;
-  globalRemoteValue?: string;
-  workspaceValue?: string;
+  globalLocalValue?: unknown;
+  globalRemoteValue?: unknown;
+  workspaceValue?: unknown;
 };
 
 function comesOnlyFromLocalUserSettings(levels: MachineSettingLevels | undefined): boolean {
@@ -16,15 +15,13 @@ function comesOnlyFromLocalUserSettings(levels: MachineSettingLevels | undefined
     && levels.workspaceValue === undefined;
 }
 
-/**
- * Reads a setting that describes one machine. While a remote window starts,
- * VS Code still reports the local User value of a `machine-overridable` setting,
- * so that value is treated as unset there.
- */
-export function readMachineSetting(key: MachineSettingKey): string {
+export function readMachineSetting<Key extends MachineSettingKey>(key: Key): (typeof defaults)[Key] {
   const config = vscode.workspace.getConfiguration('openchamber');
-  if (vscode.env.remoteName && comesOnlyFromLocalUserSettings(config.inspect<string>(key))) {
-    return '';
+  if (vscode.env.remoteName) {
+    const levels: MachineSettingLevels | undefined = config.inspect(key);
+    if (comesOnlyFromLocalUserSettings(levels)) {
+      return defaults[key];
+    }
   }
-  return config.get<string>(key) || '';
+  return config.get<(typeof defaults)[Key]>(key) ?? defaults[key];
 }

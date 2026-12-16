@@ -2,30 +2,27 @@ import React from 'react';
 
 import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
-import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { useChatColumnDirectory, useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import type { AttachmentOpenTarget } from '@/lib/messages/attachmentPreview';
 import { getDirectoryForFilePath } from '@/lib/path-utils';
-import { openExternalUrl } from '@/lib/url';
+import { useOpenTrackerItem, type TrackerItemEvent } from '@/components/sourceBoard/openTrackerItem';
 import { useUIStore } from '@/stores/useUIStore';
-import type { ToolPopupContent } from './types';
+import type { ShowToolPopup } from './types';
 
-/**
- * Opens what an attachment of a sent message resolves to. A file attached by
- * path opens like any file path in the chat: in the editor in VS Code, in the
- * Files drawer in the mobile app, in a Files tab elsewhere.
- */
-export function useOpenAttachment(onShowPopup: ((content: ToolPopupContent) => void) | undefined) {
+export function useOpenAttachment(onShowPopup: ShowToolPopup | undefined) {
     const runtime = React.useContext(RuntimeAPIContext);
     const mobileActions = useMobileAppActions();
     const effectiveDirectory = useEffectiveDirectory();
+    const chatDirectory = useChatColumnDirectory();
+    const openTrackerItem = useOpenTrackerItem();
 
-    return React.useCallback((target: AttachmentOpenTarget) => {
+    return React.useCallback((target: AttachmentOpenTarget, event?: TrackerItemEvent, trigger?: HTMLElement) => {
         if (target.kind === 'external') {
-            void openExternalUrl(target.url);
+            openTrackerItem(target.url, chatDirectory, event);
             return;
         }
         if (target.kind === 'popup') {
-            onShowPopup?.(target.popup);
+            onShowPopup?.(target.popup, trigger);
             return;
         }
         if (runtime?.editor) {
@@ -35,5 +32,5 @@ export function useOpenAttachment(onShowPopup: ((content: ToolPopupContent) => v
         const directory = effectiveDirectory || getDirectoryForFilePath(effectiveDirectory, target.path);
         useUIStore.getState().openContextFile(directory, target.path);
         mobileActions?.openFiles();
-    }, [effectiveDirectory, mobileActions, onShowPopup, runtime]);
+    }, [chatDirectory, effectiveDirectory, mobileActions, onShowPopup, openTrackerItem, runtime]);
 }

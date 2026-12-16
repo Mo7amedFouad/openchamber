@@ -1,3 +1,5 @@
+import type { I18nKey } from '@/lib/i18n';
+
 export type UiFontOption = 'inter' | 'fixel' | 'geist-sans' | 'atkinson-hyperlegible' | 'source-sans-3' | 'roboto' | 'noto-sans' | 'dm-sans' | 'manrope' | 'system' | 'custom';
 
 export type MonoFontOption = 'jetbrains-mono' | 'fira-code' | 'geist-mono' | 'commit-mono' | 'source-code-pro' | 'cascadia-code' | 'roboto-mono' | 'iosevka' | 'system-mono' | 'custom';
@@ -15,11 +17,6 @@ interface DirectFontFaceSource {
     urls: Record<number, string>;
 }
 
-/**
- * One variable file that covers every weight in `weightRange`, so a text
- * weight between two named weights (450) renders as itself instead of
- * snapping to Regular or Medium.
- */
 interface FontsourceVariableFaceSource {
     family: string;
     weightRange: [number, number];
@@ -32,18 +29,19 @@ export type FontFaceSource = FontsourceFaceSource | DirectFontFaceSource | Fonts
 export const UI_FONT_WEIGHT_OPTIONS = ['regular', 'balanced', 'strong'] as const;
 export type UiFontWeight = typeof UI_FONT_WEIGHT_OPTIONS[number];
 
-/** CSS weight of regular interface text; `font-medium` and up stay as they are. */
 export const UI_FONT_WEIGHT_VALUES = { regular: 400, balanced: 450, strong: 500 } as const satisfies Record<UiFontWeight, number>;
 export const DEFAULT_UI_FONT_WEIGHT: UiFontWeight = 'regular';
 
-interface FontOptionDefinition<T extends string> {
+type FontOptionDefinition<T extends string> = {
     id: T;
-    label: string;
     description: string;
     stack: string;
     notes?: string;
     source?: FontFaceSource;
-}
+} & ({ label: string; labelKey?: never } | { label?: never; labelKey: I18nKey });
+
+export const fontOptionLabel = (option: FontOptionDefinition<string> | undefined, t: (key: I18nKey) => string) =>
+    option?.labelKey ? t(option.labelKey) : option?.label;
 
 export const UI_FONT_OPTIONS: FontOptionDefinition<UiFontOption>[] = [
     {
@@ -119,7 +117,7 @@ export const UI_FONT_OPTIONS: FontOptionDefinition<UiFontOption>[] = [
     },
     {
         id: 'system',
-        label: 'System',
+        labelKey: 'settings.appearance.font.system',
         description: 'Native operating system interface font.',
         stack: '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
     }
@@ -184,7 +182,7 @@ export const CODE_FONT_OPTIONS: FontOptionDefinition<MonoFontOption>[] = [
     },
     {
         id: 'system-mono',
-        label: 'System Mono',
+        labelKey: 'settings.appearance.font.systemMono',
         description: 'Native operating system monospace font.',
         stack: 'ui-monospace, "SFMono-Regular", "Menlo", "Cascadia Mono", "Segoe UI Mono", monospace'
     }
@@ -199,7 +197,6 @@ export const CODE_FONT_OPTION_MAP = buildFontMap(CODE_FONT_OPTIONS);
 export const DEFAULT_UI_FONT: UiFontOption = 'system';
 export const DEFAULT_MONO_FONT: MonoFontOption = 'system-mono';
 
-/** The option that uses a font installed on this device, named by the user. */
 export const CUSTOM_FONT_ID = 'custom';
 
 export const isUiFontOption = (value: unknown): value is UiFontOption =>
@@ -208,12 +205,12 @@ export const isUiFontOption = (value: unknown): value is UiFontOption =>
 export const isMonoFontOption = (value: unknown): value is MonoFontOption =>
     value === CUSTOM_FONT_ID || (typeof value === 'string' && value in CODE_FONT_OPTION_MAP);
 
-/**
- * A stack that tries the named font first, then `fallback` (the system font),
- * so a name that is not installed still renders. Quotes and characters that
- * could end the CSS value are dropped from the name.
- */
-export const customFontStack = (name: string, fallback: string): string => {
-    const family = name.replace(/["'\\;{}<>]/g, '').trim();
-    return family ? `"${family}", ${fallback}` : fallback;
+export const customFontStack = (list: string, fallback: string): string => {
+    const families = list
+        .split(',')
+        .map((part) => part.replace(/["'\\;{}<>]/g, '').trim())
+        .filter((part) => part.length > 0);
+    return families.length > 0
+        ? `${families.map((family) => `"${family}"`).join(', ')}, ${fallback}`
+        : fallback;
 };

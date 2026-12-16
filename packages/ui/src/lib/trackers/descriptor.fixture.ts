@@ -1,6 +1,5 @@
 import type { TrackerDescriptor } from './types';
 
-/** Linear as the server describes it (`server/lib/linear/tracker.js`). */
 export const linearLikeTrackerDescriptor = (overrides: Partial<TrackerDescriptor> = {}): TrackerDescriptor => ({
   id: 'linear',
   name: 'Linear',
@@ -11,9 +10,11 @@ export const linearLikeTrackerDescriptor = (overrides: Partial<TrackerDescriptor
     children: true,
     labels: true,
     priority: true,
-    filters: { people: true, priority: true },
+    fields: false,
+    filters: { people: true, priority: true, saved: false },
     projectMapping: true,
     sessionComments: true,
+    comments: false,
     hostAccess: true,
   },
   stateFilters: ['open', 'all', 'backlog', 'todo', 'in-progress', 'inReview', 'done', 'canceled', 'duplicate'],
@@ -22,7 +23,6 @@ export const linearLikeTrackerDescriptor = (overrides: Partial<TrackerDescriptor
   ...overrides,
 });
 
-/** A tracker the UI has no presentation for: token auth, no extras, its own links. */
 export const acmeTrackerDescriptor = (overrides: Partial<TrackerDescriptor> = {}): TrackerDescriptor => ({
   id: 'acme-tickets',
   name: 'Acme Tickets',
@@ -33,9 +33,11 @@ export const acmeTrackerDescriptor = (overrides: Partial<TrackerDescriptor> = {}
     children: false,
     labels: false,
     priority: false,
-    filters: { people: false, priority: false },
+    fields: false,
+    filters: { people: false, priority: false, saved: false },
     projectMapping: false,
     sessionComments: false,
+    comments: false,
     hostAccess: false,
   },
   stateFilters: ['open', 'all', 'done'],
