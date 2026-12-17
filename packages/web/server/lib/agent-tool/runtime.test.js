@@ -600,11 +600,11 @@ describe('managed agent tool runtime', () => {
     const tools = await loadTools(dataDir, 'workflow-tool');
 
     expect(tools.openchamber_workflow.input.properties.action.enum).toEqual([
-      'workflow.check', 'workflow.run', 'workflow.status', 'workflow.result', 'workflow.stop', 'workflow.resume', 'workflow.save', 'workflow.list',
+      'workflow.check', 'workflow.run', 'workflow.advance', 'workflow.status', 'workflow.result', 'workflow.stop', 'workflow.resume', 'workflow.save', 'workflow.list',
     ]);
     const parameters = tools.openchamber_workflow.input.properties.parameters.properties;
     expect(parameters.script.description).toContain('agent(prompt, { id, forkFrom, label, phase, agent, model, schema, target })');
-    expect(Object.keys(parameters)).toEqual(['script', 'name', 'args', 'runId', 'agent', 'overwrite']);
+    expect(Object.keys(parameters)).toEqual(['script', 'name', 'args', 'runId', 'roundPlan', 'agent', 'overwrite']);
     // The answer tool comes along, direct; the managed config denies it outside workflow agents.
     expect(tools.openchamber_workflow_answer.options).toEqual({ codemode: false });
     expect(Object.keys(tools.openchamber_workflow_answer.input.properties.parameters.properties)).toEqual(['answer']);
@@ -1574,7 +1574,8 @@ describe('managed agent tool runtime', () => {
     const result = await runtime.execute({
       input: { action: 'read', title: 'Uses bun' },
       contextDirectory: '/work/project',
-      contextSessionId: 'ses_1',
+      sessionID: 'ses_1',
+      contextSessionId: 'ses_other',
       tool: 'openchamber_memory',
     });
 
@@ -1640,6 +1641,14 @@ describe('managed agent tool runtime', () => {
     expect(result.ok).toBe(false);
     expect(result.error.message).toContain('memory.read');
     expect(result.error.message).not.toContain('browser.open');
+  });
+
+  it('uses the calling session for memory mutations even when another context was supplied', async () => {
+    const executeAction = vi.fn(async () => ({}));
+    const { runtime } = await createRuntime({ executeAction });
+    const input = { action: 'delete', scope: 'global', memoryId: 'mem-1' };
+    await runtime.execute({ tool: 'openchamber_memory', input, sessionID: 'ses_dream', contextSessionId: 'ses_other' });
+    expect(executeAction).toHaveBeenCalledWith('memory.delete', { ...input, action: 'memory.delete' }, undefined, { contextSessionId: 'ses_dream' });
   });
 
   it('does not let one tool reach another tool\'s actions', async () => {

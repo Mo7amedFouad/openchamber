@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -17,6 +18,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode.none': '不儲存',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': '僅儲存貼上的圖片',
   'settings.openchamber.visual.field.attachmentSaveMode.all': '所有附件',
+  ...workflowRunsSettingsI18n['zh-TW'],
   'settings.machines.title': "機器",
   'settings.machines.description': "執行 OpenChamber 的其他電腦。它們的工作階段會顯示在此視窗中；在桌面版中，你也可以將視窗切換到它們，或在獨立視窗中開啟。",
   'settings.machines.empty': "還沒有機器。可使用機器的配對連結、位址和密碼，或透過 SSH 新增。",
@@ -2474,6 +2476,11 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsLabel': '輪次上限',
   'settings.openchamber.visual.goal.maxTurnsInfo': '自動進行這麼多輪後，無論是否完成，目標都會停下並交還給你。預設為 20。',
   'settings.openchamber.visual.goal.maxTurnsResetAria': '將輪次上限重設為 20',
+  'settings.openchamber.visual.goal.auditTimeoutLabel': '進度檢查等待時間',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': '預設使用內建時限。自訂為進度檢查和備用檢查設定共用時限。連線或供應商仍可能提前結束請求。',
+  'settings.openchamber.visual.goal.auditTimeoutSecondsAria': '進度檢查等待時間（秒）',
+  'settings.openchamber.visual.goal.auditTimeout.default': '預設',
+  'settings.openchamber.visual.goal.auditTimeout.custom': '自訂',
   'settings.openchamber.visual.goal.budgetLabel': '預設詞元預算',
   'settings.openchamber.visual.goal.budgetAria': '為新目標套用預設詞元預算',
   'settings.openchamber.visual.goal.description': '在輸入框中啟用靶心按鈕，下一則訊息即成為目標：即使你不在電腦前，代理也會自動持續工作，並在每一輪之後檢查進度。',

@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -17,6 +18,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Non gardar',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Só imaxes pegadas',
   'settings.openchamber.visual.field.attachmentSaveMode.all': 'Todos os anexos',
+  ...workflowRunsSettingsI18n.gl,
   "settings.machines.title": "Máquinas",
   "settings.machines.description": "Outros equipos con OpenChamber. As súas sesións aparecen nesta ventá e, no escritorio, tamén podes cambiar unha ventá a un deles ou abrilo na súa propia ventá.",
   "settings.machines.empty": "Aínda non hai máquinas. Engade unha coa súa ligazón de vinculación, o seu enderezo e contrasinal, ou por SSH.",
@@ -2597,6 +2599,11 @@ export const settingsDict = {
   "settings.openchamber.visual.goal.maxTurnsLabel": "Límite de quendas",
   "settings.openchamber.visual.goal.maxTurnsInfo": "Despois deste número de quendas automáticas, o obxectivo detense e devólveche o control, estea rematado ou non. 20 de forma predeterminada.",
   "settings.openchamber.visual.goal.maxTurnsResetAria": "Restablecer o límite de quendas a 20",
+  "settings.openchamber.visual.goal.auditTimeoutLabel": "Espera da comprobación de progreso",
+  "settings.openchamber.visual.goal.auditTimeoutInfo": "Predeterminado usa os límites integrados. Personalizado fixa un prazo común para a comprobación do progreso e a alternativa. A conexión ou o provedor poden rematar a solicitude antes.",
+  "settings.openchamber.visual.goal.auditTimeoutSecondsAria": "Espera da comprobación de progreso, en segundos",
+  "settings.openchamber.visual.goal.auditTimeout.default": "Predeterminado",
+  "settings.openchamber.visual.goal.auditTimeout.custom": "Personalizado",
   "settings.openchamber.visual.goal.budgetLabel": "Orzamento de tokens predeterminado",
   "settings.openchamber.visual.goal.budgetAria": "Aplicar un orzamento de tokens predeterminado aos novos obxectivos",
   "settings.openchamber.visual.goal.description": "Activa o botón da diana no compositor e a seguinte mensaxe convértese nun obxectivo: o axente segue traballando cara a el automaticamente, mesmo mentres non estás, e o seu progreso compróbase despois de cada quenda.",

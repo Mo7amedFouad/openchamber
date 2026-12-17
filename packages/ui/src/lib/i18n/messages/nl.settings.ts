@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -17,6 +18,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Niet opslaan',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Alleen geplakte afbeeldingen',
   'settings.openchamber.visual.field.attachmentSaveMode.all': 'Alle bijlagen',
+  ...workflowRunsSettingsI18n.nl,
   'settings.machines.title': "Machines",
   'settings.machines.description': "Andere computers met OpenChamber. Hun sessies verschijnen in dit venster, en op de desktop kun je ook een venster ernaar overschakelen of ze in een eigen venster openen.",
   'settings.machines.empty': "Nog geen machines. Voeg een machine toe met de koppellink, het adres en wachtwoord, of via SSH.",
@@ -2630,6 +2632,11 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsLabel': 'Beurtenlimiet',
   'settings.openchamber.visual.goal.maxTurnsInfo': 'Na dit aantal automatische beurten stopt een doel en geeft het terug aan jou, klaar of niet. Standaard 20.',
   'settings.openchamber.visual.goal.maxTurnsResetAria': 'Beurtenlimiet terugzetten naar 20',
+  'settings.openchamber.visual.goal.auditTimeoutLabel': 'Wachttijd voor voortgangscontrole',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': 'Standaard gebruikt de ingebouwde tijdslimieten. Aangepast stelt één limiet in voor de voortgangscontrole en de reservecontrole. De verbinding of provider kan het verzoek eerder beëindigen.',
+  'settings.openchamber.visual.goal.auditTimeoutSecondsAria': 'Wachttijd voor voortgangscontrole, in seconden',
+  'settings.openchamber.visual.goal.auditTimeout.default': 'Standaard',
+  'settings.openchamber.visual.goal.auditTimeout.custom': 'Aangepast',
   'settings.openchamber.visual.goal.budgetLabel': 'Standaard tokenbudget',
   'settings.openchamber.visual.goal.budgetAria': 'Een standaard tokenbudget toepassen op nieuwe goals',
   'settings.openchamber.visual.goal.description': 'Activeer de doelknop in het invoerveld en het volgende bericht wordt een goal: de agent blijft er automatisch aan werken, gecontroleerd door het kleine model, ook als u er niet bent.',

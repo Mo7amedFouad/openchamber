@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -17,6 +18,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode.none': '不保存',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': '仅保存粘贴的图片',
   'settings.openchamber.visual.field.attachmentSaveMode.all': '所有附件',
+  ...workflowRunsSettingsI18n['zh-CN'],
   'settings.machines.title': "机器",
   'settings.machines.description': "运行 OpenChamber 的其他电脑。它们的会话显示在此窗口中；在桌面版中，你还可以将窗口切换到它们，或在独立窗口中打开。",
   'settings.machines.empty': "还没有机器。可使用机器的配对链接、地址和密码，或通过 SSH 添加。",
@@ -2607,6 +2609,11 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsLabel': '轮次上限',
   'settings.openchamber.visual.goal.maxTurnsInfo': '自动进行这么多轮后，无论是否完成，目标都会停下并交还给你。默认为 20。',
   'settings.openchamber.visual.goal.maxTurnsResetAria': '将轮次上限重置为 20',
+  'settings.openchamber.visual.goal.auditTimeoutLabel': '进度检查等待时间',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': '默认使用内置时限。自定义为进度检查和备用检查设置共用时限。连接或提供商仍可能提前结束请求。',
+  'settings.openchamber.visual.goal.auditTimeoutSecondsAria': '进度检查等待时间（秒）',
+  'settings.openchamber.visual.goal.auditTimeout.default': '默认',
+  'settings.openchamber.visual.goal.auditTimeout.custom': '自定义',
   'settings.openchamber.visual.goal.budgetLabel': '默认词元预算',
   'settings.openchamber.visual.goal.budgetAria': '为新目标应用默认词元预算',
   'settings.openchamber.visual.goal.description': '在输入框中启用靶心按钮，下一条消息即成为目标：即使你不在电脑前，智能体也会自动持续工作，并在每一轮之后检查进度。',

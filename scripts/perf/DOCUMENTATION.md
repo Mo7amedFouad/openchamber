@@ -15,6 +15,7 @@ or extending these scripts. The methodology rules they enforce come from
 | `bun run profile:animation` | What a CSS animation costs, isolated from the app. |
 | `bun run profile:switch` | How long switching sessions from the sidebar takes, cold and warm. |
 | `bun run profile:startup` | How long a packaged Desktop build (from process spawn), or the web app with `--url` (from navigation start), takes to mount and become usable. |
+| `bun run profile:nsh` | Compare the same local NSH history with a quiet feed, reconstructed live traffic and synthetic concurrency. See [the isolated desktop replay](nsh/README.md). |
 | `bun run profile:browser` | A manually driven capture, for interactions that cannot be scripted. |
 | `bun run profile:heap` | How much JS heap and DOM the page keeps after hovering and opening N sessions. |
 | `bun run profile:composer` | What each new composer line costs in style recalculation. |
@@ -177,8 +178,8 @@ session can flip between runs; render-probe counts are the stable proof.
 
 ## Scrolling A Long Transcript
 
-No command scripts a scroll yet; a hand-driven probe over CDP has to know
-what follows.
+`profile:nsh` scripts continuous gestures over a warm transcript. For a
+hand-driven probe over CDP, or to measure fully loaded history:
 
 - **Scroll with `Input.synthesizeScrollGesture`, not `mouseWheel` events.**
   Each `Input.dispatchMouseEvent` wheel is a gesture of its own, so every
@@ -1067,8 +1068,8 @@ Three phases run in order, each with `--warmup` unrecorded-in-statistics pairs
 button (`data-sidebar-toggle`) and the rail button of `--surface` (default
 `file`; `data-context-surface` carries the registry id), so the UI language
 does not matter. The sidebar is `[data-left-sidebar]`. The right side is the
-slot `[data-right-slot]`, which holds the context panel and the work-status
-card: it can be as wide as the card while the panel is closed, so the panel's
+slot `[data-right-slot]`, which holds the context panel. A closed slot still
+has the outer gutter's width (the Work status width on older builds), so the panel's
 open state is read from `data-context-panel-open`, never from the width.
 Builds older than these hooks are found by icon and class, and the panel is
 open when wider than 1 px, so a baseline from before them still measures. The

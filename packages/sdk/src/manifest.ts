@@ -546,7 +546,7 @@ export const GUEST_BLOCK_ARGS_TEXT_MAX = 16_000;
 export const GUEST_BLOCK_HEIGHT_DEFAULT = 120;
 export const GUEST_BLOCK_RESERVED_NAMES: readonly string[] = [
   'Stack', 'Row', 'Card', 'Tabs', 'Tab', 'Text', 'Badge', 'Callout', 'KeyValue', 'Table', 'Steps', 'BarChart', 'LineChart',
-  'Series', 'Stat', 'Progress', 'Choice', 'Input', 'DateInput', 'Slider', 'Details', 'Button',
+  'Series', 'Heatmap', 'Waterfall', 'Gantt', 'Stat', 'Progress', 'Choice', 'Input', 'DateInput', 'Slider', 'Details', 'Button',
 ];
 
 export const GUEST_BLOCK_HEIGHT_MAX = 960;
@@ -555,6 +555,7 @@ export type GuestBlockContribution = {
   name: string;
   description: string;
   args: string[];
+  jsonArgs?: string[];
   entry: string;
   height?: number;
   answers?: boolean;

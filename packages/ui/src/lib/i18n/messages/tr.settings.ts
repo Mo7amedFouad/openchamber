@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -17,6 +18,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Kaydetme',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Yalnızca yapıştırılan görseller',
   'settings.openchamber.visual.field.attachmentSaveMode.all': 'Tüm ekler',
+  ...workflowRunsSettingsI18n.tr,
   'settings.machines.title': "Makineler",
   'settings.machines.description': "OpenChamber çalıştıran diğer bilgisayarlar. Oturumları bu pencerede görünür; masaüstünde bir pencereyi onlara geçirebilir veya kendi penceresinde açabilirsiniz.",
   'settings.machines.empty': "Henüz makine yok. Eşleştirme bağlantısıyla, adres ve parolayla ya da SSH üzerinden bir makine ekleyin.",
@@ -2496,6 +2498,11 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsLabel': 'Tur sınırı',
   'settings.openchamber.visual.goal.maxTurnsInfo': 'Bu kadar otomatik turdan sonra hedef, bitmiş olsun ya da olmasın durur ve size döner. Varsayılan 20.',
   'settings.openchamber.visual.goal.maxTurnsResetAria': 'Tur sınırını 20\'ye sıfırla',
+  'settings.openchamber.visual.goal.auditTimeoutLabel': 'İlerleme kontrolü bekleme süresi',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': 'Varsayılan, yerleşik süre sınırlarını kullanır. Özel, ilerleme kontrolü ve yedek kontrol için ortak bir süre sınırı belirler. Bağlantı veya sağlayıcı isteği daha erken sonlandırabilir.',
+  'settings.openchamber.visual.goal.auditTimeoutSecondsAria': 'İlerleme kontrolü bekleme süresi, saniye cinsinden',
+  'settings.openchamber.visual.goal.auditTimeout.default': 'Varsayılan',
+  'settings.openchamber.visual.goal.auditTimeout.custom': 'Özel',
   'settings.openchamber.visual.goal.budgetLabel': 'Varsayılan token bütçesi',
   'settings.openchamber.visual.goal.budgetAria': 'Yeni hedeflere varsayılan token bütçesi uygula',
   'settings.openchamber.visual.goal.description': 'Composer\'daki hedef düğmesini etkinleştirin; sonraki mesaj bir hedef olur: agent, siz uzaktayken bile otomatik olarak ona doğru çalışmaya devam eder ve ilerleme her turdan sonra kontrol edilir.',

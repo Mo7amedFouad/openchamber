@@ -596,9 +596,11 @@ settings that chose them. A stored `chatRenderMode: 'sorted'` has one effect
 left: it stops a stored Expanded mode from turning `keepEarlierReplies` on
 (`parseKeepEarlierReplies` in `lib/settings/parsers.ts`).
 
-When the window of a still growing group moves down a row, the row that
-leaves its top shrinks out while the new one grows in at its end
-(`engine/native/assistant/partMotion.ts`, skipped with reduced motion).
+Rows grow in until the preview fills. Then the oldest calls leave and the
+new ones take their place in the same frame. A batch can replace both a
+whole step and part of the next step. Growing the incoming calls from zero
+after dropping the old ones briefly shortened the group and moved the chat
+above it. Shrinking the old calls also cost a layout on every moving frame.
 
 A long turn is several list rows: a row per piece of a step, a step that ran
 dozens of calls cut every 24 parts, and a long answer cut between its blocks
@@ -1059,8 +1061,8 @@ contains the body the highlighter needs.
 
 The header needs only the opening words. Repeated unmatched Markdown delimiters
 make stripping a complete long trace expensive, so the preview bounds its input
-before applying those patterns. A genuinely live reasoning block still mounts
-its busy header before its first complete block is committed.
+before applying those patterns. The busy header appears with the first visible
+text, even before a complete block is committed. Empty traces take no space.
 
 ### Why code views tokenize whole blocks and not individual lines
 
@@ -1127,9 +1129,9 @@ Why: only navigation tools use the compact static path; all other tools need obs
   (`lib/messages/inlineMessageLinks.ts`) that `markdown/MarkdownLink.tsx`
   renders as a chip; the plain-text path builds the same chip directly.
   Brackets around anything that is not an attachment stay text.
-  In a sent message a citation opens what its attachment chip above the
-  message opens: one resolver (`lib/messages/attachmentPreview.ts`) decides for
-  both, and `message/useOpenAttachment.ts` carries it out per runtime. An image
+  In a sent message a citation opens what the file's tile above the message
+  opens. Both use `lib/messages/attachmentPreview.ts` to resolve the target
+  and `message/useOpenAttachment.ts` to open it per runtime. An image
   opens the viewer, text sent inline (a pasted text, a picked text file) the
   text dialog, a PDF sent inline the document dialog (the Files view's PDF
   preview, `ToolOutputDialog`; not in VS Code, whose webview policy blocks

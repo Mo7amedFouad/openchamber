@@ -240,10 +240,9 @@ A read-only chat (a subagent session, an archived space) mounts no composer,
 so `ChatContainer` mounts `PermissionDock` and `FormDock` itself above the
 read-only banner. A subagent's requests then show in its own chat and in its
 parent's; both read the same store entries, so answering in one clears the
-other. The parent finds the subagent through the directory store's session
-list, which is why trimming that list never drops a session with a pending
-request and never drops the newest session first (session ids descend with
-time; the reducer trims by creation time).
+other. The parent follows session ancestry across directories. When the
+composer or transcript has two forms with the same ID, each card keeps its
+own session, answer draft and reply target.
 
 The read-only banner also carries, as its top rows, every composer row that
 says what the session waits on or runs (`ReadOnlySessionRows`: trust pause,
@@ -806,6 +805,12 @@ with it when the user switches drafts or closes the composer, an app write
 made meanwhile builds on it, and after a switch what the input method types
 is not saved under the new draft.
 
+On iOS, tapping Send blurs the editor and commits the input method. A native
+keyboard-hide intent can arrive before the editor reads the committed text.
+Collapsing then unmounts the editor, so Send or Queue ends without acting.
+Both actions keep the editor mounted during that read. Native keyboard hide
+waits for the holds to end; hosted mobile uses the idle collapse after blur.
+
 A draft switch is held as the whole new draft, not as a change mapped through
 the composition: what the input method types after the switch belongs to the
 draft that was left, and mapped, its last word would land in the new one. The
@@ -992,7 +997,11 @@ the row's head states the file and line it anchors to.
   content below them. A cancelled exit leaves a popup that reopened mounted.
 - Non-interactive history-search padding retains field focus; otherwise a press
   inside the panel can close it before its pointer interaction finishes.
-- Mobile dictation submit holds the editor until send assembly settles. Expansion
+- An accepted mobile dictation submit holds the editor until send assembly
+  settles. Ordinary Send and Queue have separate holds while they read the
+  last editor input. Dictation cleanup can release only its own hold.
+  A native keyboard-hide intent waits for the last hold, and renewed editor
+  focus cancels that deferred collapse. Expansion
   and overlay-close focus holds bridge delayed React focus state, while the DOM's
   focused field prevents an idle collapse from unmounting an active editor.
 - Overlay close uses a count because portal nodes can still exist during layout
@@ -1088,7 +1097,9 @@ caret). There are no thumbnails above the input.
   (`MessageFilesDisplay`, compact) of tiles of one height, images as
   thumbnails and files as small pages: the name on up to two lines, then the
   type and the size when the part carries it, scrolled sideways when they
-  do not fit. Everything else the message carries is its chip in the text.
+  do not fit. A visible prose chip that opens a non-image file replaces its
+  tile. Images keep their thumbnails, and a citation clipped by collapse
+  leaves the file reachable from its tile.
 An Android image paste arrives from the input method rather than from a paste event, because
 a WebView declares no content types on its `EditorInfo` and the IME refuses the paste before
 the page can hear about it. The Capacitor Android shell declares image content on the editor
@@ -1456,13 +1467,15 @@ paragraph at once and replaces the `DIV` with its own line, so everything the
 keyboard writes after the first paragraph break lands in a detached node and
 never reaches the draft. Since 6.44 `@codemirror/view` reads such a paragraph
 one frame later, with the rest of its batch, and reads it early when the editor
-updates within that frame. A temporary Bun patch
-(`bun-patches/@codemirror%2Fview@6.44.2.patch`) also reads it early instead of
-dropping it when the editor takes focus or reads its layout within that
-frame. It applies to every CodeMirror view on iOS, not only the composer. When
-bumping `@codemirror/view`,
-carry the patch over and rerun `editor/__tests__/iosNativeParagraph.test.ts`;
-remove it once a CodeMirror release fixes this. The upstream report is
+updates within that frame. The patch at
+`bun-patches/@codemirror%2Fview@6.44.3.patch` preserves the paragraph when the
+editor takes focus or reads its layout within that frame. It applies to every
+CodeMirror view on iOS. When bumping `@codemirror/view`, port both the ESM and
+CommonJS hunks and update the versioned patch key in `package.json` and
+`bun.lock`. The Nix cache takes its patch keys from `package.json` and resolves
+packages from `bun.lock`. Run `editor/__tests__/iosNativeParagraph.test.ts` and
+check multi-paragraph dictation on an iPhone with the final build. Remove the
+patch once a CodeMirror release fixes this. The upstream report is
 https://code.haverbeke.berlin/codemirror/dev/issues/1780; CodeMirror's GitHub
 repositories are an archived mirror.
 
@@ -2186,11 +2199,6 @@ attached. It is a chip in the annotation's own row and leaves with it. The
 chip's own remove button, shown on hover and always on a touch screen, drops
 only the screenshot: the row keeps its comment and selection, and its prompt
 says `Screenshot: not attached`.
-
-### Why a sent message keeps its image and file previews
-
-Every other attachment shows in a sent message only as its chip, but images
-and files keep their strip: people rely on the quick look at what they sent.
 
 ## Paste routing
 

@@ -503,7 +503,7 @@ set into the global scope. How the strip itself looks and behaves is in
 A cap that closes the leftmost pinned tab to make room for a new one closes,
 without a word, the long-running session the user keeps coming back to. It made
 sense while every opened session got a tab. With the preview tab only a send, a
-double-click, a drag or a new session pins one, so the set grows only as the
+double-click, a drag, the session menu's New tab or a new session pins one, so the set grows only as the
 user works. A set holds ids only, and the strip scrolls when its tabs overflow.
 Deletion cleanup (`sync/session-deletion-cleanup.ts`) drops a deleted
 session's id from the global set and from every set of the server it was
@@ -1025,8 +1025,10 @@ Invariants to preserve when editing:
   slow machine must not hold up this computer's refresh. A sidebar subscriber reconciles the
   complete list, including omitted known action directories on this computer's server.
   Initial observation, control-stream connection, terminal lifecycle invalidation, runtime
-  switch, focus, visibility and online recovery request a coalesced refresh. Hidden/offline
-  clients pause, failed reads preserve state, and the last consumer unsubscribes.
+  switch, focus, visibility and online recovery request a coalesced refresh. An upstream's
+  terminal notice refreshes each watched directory on that upstream. A notice from this
+  computer still refreshes every observation, including machines whose relay streams are idle.
+  Hidden/offline clients pause, failed reads preserve state, and the last consumer unsubscribes.
   A failed invalidation remains pending and retries after 2 seconds, doubling up
   to 60 seconds while a visible online observer remains. Success resets the backoff;
   disposing the observation cancels it. There is no periodic listing timer. Replaced runtimes cannot publish old
@@ -1080,8 +1082,8 @@ Important properties:
 - worktree bootstrap polling and session/worktree machinery stay keyed on the project root even while a nested repository is selected; only git data and actions follow the selection
 - runtime reset replaces all live entries with that runtime's persisted branch seeds and invalidates old completions
 - status, branches, log, identity, repository probes, and prefetch diffs commit through runtime and per-channel generations
-- status mutations advance a revision so older refreshes cannot undo optimistic or confirmed index changes
-- a successful status-affecting git mutation also advances that revision: the HTTP adapter's cache invalidation notifies the store through `lib/gitStatusInvalidation.ts` (the VS Code bridge adapter has no client-side status cache, so it emits nothing today)
+- status mutations advance a revision so older refreshes cannot undo optimistic or confirmed index changes. The loading state is not tied to publishing a result: the newest visible status read owns it and clears it when it settles, a silent read never takes it, and an older visible read leaves a newer one's alone
+- a successful status-affecting git mutation also advances that revision: the HTTP adapter's cache invalidation notifies the store through `lib/gitStatusInvalidation.ts` (the VS Code bridge adapter has no client-side status cache and emits nothing, so the `lib/gitApi.ts` facade notifies for it, and only for it). A mutation's invalidation names the runtime that answered it (`runtimeKeyOfResponse`), so a reply that lands after a switch to another server leaves that server's status read of the same path current
 - `fetchStatus({ force: true })` and `fetchAll({ force: true })` cross both the store and runtime transport caches; a forced reconciliation must reach the active runtime rather than reuse an unexpired browser status snapshot
 - status requests do not start while a managed worktree bootstrap is pending, and a response admitted before bootstrap began is discarded if it completes after the directory enters `pending`; the `--no-checkout` population window is not user working-tree state
 - branch persistence is versioned, bounded (50 directories, 8 runtimes) and runtime-scoped: one storage key per runtime and directory plus an index, holding only local branches; earlier layouts are removed unread
@@ -1205,6 +1207,20 @@ the ones already known (`skillsPartialRead.ts`) and may still miss some.
 whether the last successful read was complete; a caller that acts on a skill
 being absent, such as case-insensitive slash lookup, checks it rather than the
 load result.
+`loadSkills(directory, { interactive: true })` is for a read someone is waiting
+on, the composer's `$` picker: it skips the background-network queue, where a
+read stands behind the git reads of every registered project. Every other
+caller stays queued, and a queued read that is admitted
+after an interactive one finds the list fresh and sends nothing.
+The picker's rows come from `selectSkillsForPicker` (`skillPickerRows.ts`). For
+a folder the server has not answered for yet, they are the user-level skills of
+the list that loaded last for any folder, without MCP skills, which belong to a
+folder: every new chat and worktree is a new folder, and its picker would
+otherwise open on a spinner. The folder's own list replaces them when it
+arrives, a failed read keeps them, and a server switch drops them. Nothing else reads them: a folder's
+skills stay unknown to settings, slash lookup and sending until its own list
+loads. The picker resets its highlighted row only when the listed names change,
+so a background refresh that lists the same skills leaves the selection alone.
 Two surfaces read them at once: the app (chat, autocompletes, pickers), which
 wants the active project, and Settings, whose own project selector may point
 somewhere else.

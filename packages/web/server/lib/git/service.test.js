@@ -1277,6 +1277,20 @@ describe('applyHunk', () => {
     );
   });
 
+  // Git quotes the name of café.ts in the patch header.
+  it('asks to refresh a stale hunk of a file whose name git quotes', async () => {
+    if (!canRunGit()) return;
+    const { tmpDir, git } = await createTempRepo();
+    await writeFile(tmpDir, 'café.ts', ORIGINAL_FILE);
+    await git.add('café.ts');
+    await git.commit('Initial');
+    await writeFile(tmpDir, 'café.ts', makeFile('CHANGED', 'line20'));
+    const [hunk] = splitHunks(await getDiff(tmpDir, { path: 'café.ts' }));
+    await writeFile(tmpDir, 'café.ts', makeFile('CHANGED AGAIN', 'line20'));
+
+    await expect(applyHunk(tmpDir, 'café.ts', { patch: hunk, action: 'stage' })).rejects.toThrow('Hunk no longer applies');
+  });
+
   it.each(['file name.txt', 'зміни.txt'])('accepts hunk patches for %s', async (filePath) => {
     if (!canRunGit()) return;
     const { tmpDir, git } = await createTempRepo();
@@ -1480,6 +1494,20 @@ describe.runIf(canRunGit())('diff output with diff.external configured', () => {
         expect(files.map((file) => file.path)).toEqual(expectedPaths);
       }
     }
+  });
+});
+
+describe.runIf(canRunGit())('walkthrough sections of files whose names git quotes', () => {
+  it('names a changed file and a new file with accents by their real names', async () => {
+    const { tmpDir, git } = await createTempRepo();
+    await writeFile(tmpDir, 'café.ts', 'one\n');
+    await git.add('.');
+    await git.commit('Initial');
+    await writeFile(tmpDir, 'café.ts', 'two\n');
+    await writeFile(tmpDir, 'résumé.md', 'new\n');
+
+    const { sections } = await loadSourceSections(tmpDir, { kind: 'working-tree', scope: 'all' });
+    expect(sections.flatMap((section) => parseDiffFiles(section.patch, section.scope).files.map((file) => file.path))).toEqual(['café.ts', 'résumé.md']);
   });
 });
 
@@ -9940,5 +9968,115 @@ describe.runIf(canRunGit())('deleteBranch branch names', () => {
     } finally {
       log.mockRestore();
     }
+  });
+});
+
+describe('removing a worktree that contains submodules', () => {
+  const gitFile = (cwd, args) => runGit(cwd, ['-c', 'protocol.file.allow=always', ...args]);
+  const identify = (cwd) => {
+    runGit(cwd, ['config', 'user.email', 'test@example.com']);
+    runGit(cwd, ['config', 'user.name', 'Test User']);
+  };
+  const createLibrary = (name) => {
+    const library = path.join(createTempDir(), name);
+    runGit(path.dirname(library), ['init', '-b', 'main', name]);
+    identify(library);
+    fs.writeFileSync(path.join(library, 'parser.js'), 'parse\n');
+    runGit(library, ['add', '.']);
+    runGit(library, ['commit', '-m', 'library']);
+    return library;
+  };
+  // vendor/lib with deps/inner inside it, both checked out at the recorded commit with nothing local.
+  const createWorktreeWithSubmodules = () => {
+    const library = createLibrary('lib');
+    gitFile(library, ['submodule', 'add', createLibrary('inner'), 'deps/inner']);
+    runGit(library, ['commit', '-m', 'Add inner']);
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    identify(repo);
+    gitFile(repo, ['submodule', 'add', library, 'vendor/lib']);
+    runGit(repo, ['commit', '-m', 'Add lib']);
+    const linked = path.join(createTempDir(), 'linked');
+    runGit(repo, ['worktree', 'add', '-b', 'feature/task', linked]);
+    gitFile(linked, ['submodule', 'update', '--init', '--recursive']);
+    const sub = path.join(linked, 'vendor/lib');
+    const nested = path.join(sub, 'deps/inner');
+    identify(linked);
+    identify(sub);
+    identify(nested);
+    return { repo, linked, sub, nested };
+  };
+  const checkedRemoval = (linked) => ({ directory: linked, keepUncommittedChanges: true });
+  const commitOnSideBranch = (sub) => {
+    runGit(sub, ['checkout', '-b', 'side']);
+    runGit(sub, ['commit', '--allow-empty', '-m', 'Local only']);
+    runGit(sub, ['checkout', '--detach', 'HEAD~1']);
+  };
+
+  it('removes it and keeps the branch when nothing in the submodules would be lost (#8914)', async () => {
+    if (!canRunGit()) return;
+    const { repo, linked } = createWorktreeWithSubmodules();
+    expect(() => runGit(repo, ['worktree', 'remove', linked])).toThrow(/submodules/);
+
+    await removeWorktree(repo, checkedRemoval(linked));
+
+    expect(fs.existsSync(linked)).toBe(false);
+    expect(runGit(repo, ['worktree', 'list', '--porcelain'])).not.toContain('feature/task');
+    expect(runGit(repo, ['branch', '--list', 'feature/task']).trim()).toBe('feature/task');
+  });
+
+  it('removes it when a submodule is a shallow clone standing on an older commit of its remote', async () => {
+    if (!canRunGit() || process.platform === 'win32') return;
+    const library = createLibrary('lib');
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    identify(repo);
+    gitFile(repo, ['submodule', 'add', library, 'vendor/lib']);
+    runGit(repo, ['commit', '-m', 'Add lib']);
+    runGit(library, ['commit', '--allow-empty', '-m', 'Newer than the pinned commit']);
+    runGit(library, ['config', 'uploadpack.allowAnySHA1InWant', 'true']);
+    const linked = path.join(createTempDir(), 'linked');
+    runGit(repo, ['worktree', 'add', '-b', 'feature/task', linked]);
+    gitFile(linked, ['submodule', 'init']);
+    runGit(linked, ['config', 'submodule.vendor/lib.url', `file://${library}`]);
+    gitFile(linked, ['submodule', 'update', '--depth', '1']);
+    const sub = path.join(linked, 'vendor/lib');
+    expect(runGit(sub, ['rev-parse', '--is-shallow-repository']).trim()).toBe('true');
+    expect(runGit(sub, ['rev-list', '-n1', '--all', '--not', '--remotes']).trim()).not.toBe('');
+
+    await removeWorktree(repo, checkedRemoval(linked));
+    expect(fs.existsSync(linked)).toBe(false);
+  });
+
+  it.each([
+    ['a commit on another branch that no remote has', ({ sub }) => commitOnSideBranch(sub), 'Unpushed commits in vendor/lib would be lost'],
+    ['a stash entry', ({ sub }) => {
+      fs.writeFileSync(path.join(sub, 'parser.js'), 'work in progress\n');
+      runGit(sub, ['stash']);
+    }, 'Unpushed commits in vendor/lib would be lost'],
+    ['a new file in a nested submodule', ({ nested }) => fs.writeFileSync(path.join(nested, 'notes.txt'), 'notes\n'), 'Uncommitted changes in vendor/lib/deps/inner would be lost'],
+    ['a submodule whose status the project hides', ({ linked, sub }) => {
+      runGit(linked, ['config', 'submodule.vendor/lib.ignore', 'all']);
+      fs.writeFileSync(path.join(sub, 'parser.js'), 'edited\n');
+      expect(runGit(linked, ['status', '--porcelain']).trim()).toBe('');
+    }, 'Uncommitted changes in vendor/lib would be lost'],
+    ['unpushed commits in a submodule the checked-out branch no longer has', ({ linked, sub }) => {
+      commitOnSideBranch(sub);
+      runGit(linked, ['rm', '-q', 'vendor/lib']);
+      runGit(linked, ['commit', '-qam', 'Drop lib']);
+      expect(fs.existsSync(sub)).toBe(false);
+    }, 'Unpushed commits in vendor/lib would be lost'],
+    ['uncommitted files of its own', ({ linked }) => fs.writeFileSync(path.join(linked, 'notes.txt'), 'notes\n'), 'The worktree has uncommitted changes'],
+  ])('keeps a worktree that holds %s and says what would be lost', async (_name, addWork, message) => {
+    if (!canRunGit()) return;
+    const fixture = createWorktreeWithSubmodules();
+    addWork(fixture);
+
+    await expect(removeWorktree(fixture.repo, checkedRemoval(fixture.linked))).rejects.toThrow(message);
+
+    expect(fs.existsSync(path.join(fixture.linked, '.git'))).toBe(true);
+    expect(runGit(fixture.repo, ['worktree', 'list', '--porcelain'])).toContain('feature/task');
+    await removeWorktree(fixture.repo, { directory: fixture.linked });
+    expect(fs.existsSync(fixture.linked)).toBe(false);
   });
 });

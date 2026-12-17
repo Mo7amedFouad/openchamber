@@ -706,7 +706,8 @@ delivery-id header of a `generic` sender.
   by its own name. When a save pushes a workflow past that, its oldest finished
   runs are dropped, by end time; another workflow's runs, a running, waiting or
   awaiting run, the one just saved, and one whose report has not gone out are
-  never dropped.
+  never dropped. Retention uses the same removal event as explicit deletion,
+  with the pruned run's parent session so its live list updates.
 - An agent waits for its session's idle event and falls back to a poll when an
   event is missed, such as across a reconnect of the event hub. An unknown
   status is never taken as the turn being over.
@@ -746,8 +747,8 @@ delivery-id header of a `generic` sender.
   accepts them and a missing agent count reads as 0. A version 1 file loads
   with empty `steps` and `questions` and keeps version 1 when saved again;
   new runs are version 2. A file is never upgraded in place.
-- Pruning runs after a committed save, so a retention failure is logged and
-  never turns that save into a failed one.
+- Pruning runs after a committed save. If a run file cannot be removed, the
+  run stays listed and the failure is logged without failing the save.
 - A settled run read through `get()` is held whole until the next save makes it
   light again, so a resume, a delete and retention see the same working object.
   Concurrent first reads share one read, and the full record is published only
@@ -1153,8 +1154,33 @@ would have.
 ### Why a run caps its agents
 
 A script with a loop must not be able to spend a subscription in a minute, so
-a run works at most 8 agents at once and starts at most 200 across its
-attempts. A run that needs more is split into several.
+an ordinary run works at most 8 agents at once and starts at most 200 across
+its attempts.
+
+An inline, local, session-owned proposal may supply `roundPlan` with one to
+eight groups of at most 200 globally unique job IDs each. A group is one
+assignment or `{ parts: [...] }` with up to four assignments sharing the
+same 200-ID limit. Each assignment pins its own role, lane and model. The stored script,
+arguments and group assignments (agent, model and light/edit lane) belong to
+the same approval. The sum of the group sizes is the run budget. A round
+cannot fork, target another machine, rerun from the panel or change models on
+quota exhaustion. A saved script or a trigger cannot grant itself this budget.
+
+`engine/round.ts` owns a durable ordered release log. Only the originating
+session and directory can `workflow.advance` with `args.release`, `args.read`
+or `args.close`. `args.needs` takes only released job IDs and a sequence
+number. It sends a decision notice to the owner while other work continues,
+at most once a minute. The message ID survives a lost acknowledgement.
+Release is idempotent and only wakes `nextJob()` after the
+save. At most six light and two edit calls can remain outstanding. The
+coordinator reads completed results without waiting for unrelated agents.
+The sandbox restores its cursor on restart or replays the log and reuses
+agent records. Close can persist `outcomes` as one `[number, status]` per
+approved PR, validated against the roster, in the same write that ends
+the queue. The report lists unfinished PRs separately from agent failures.
+Close makes remaining cursors return null. The script returns
+once and the usual report reaches the parent. The coordinator owns its own
+checkpoint and any separate authority for external writes.
 
 ### Why the Linux process start ticks are read after the last `)`
 

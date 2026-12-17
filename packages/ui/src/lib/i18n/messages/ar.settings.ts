@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -17,6 +18,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'عدم الحفظ',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'الصور الملصقة فقط',
   'settings.openchamber.visual.field.attachmentSaveMode.all': 'كل المرفقات',
+  ...workflowRunsSettingsI18n.ar,
   'settings.machines.title': "الأجهزة",
   'settings.machines.description': "أجهزة كمبيوتر أخرى تشغّل OpenChamber. تظهر جلساتها في هذه النافذة، وفي تطبيق سطح المكتب يمكنك أيضًا تبديل نافذة إليها أو فتحها في نافذة مستقلة.",
   'settings.machines.empty': "لا توجد أجهزة بعد. أضف جهازًا باستخدام رابط الاقتران الخاص به أو عنوانه وكلمة مروره أو عبر SSH.",
@@ -2631,6 +2633,11 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsLabel': 'حد الأدوار',
   'settings.openchamber.visual.goal.maxTurnsInfo': 'بعد هذا العدد من الأدوار التلقائية يتوقف الهدف ويعيد التحكم إليك، سواء اكتمل أم لا. القيمة الافتراضية 20.',
   'settings.openchamber.visual.goal.maxTurnsResetAria': 'إعادة تعيين حد الأدوار إلى 20',
+  'settings.openchamber.visual.goal.auditTimeoutLabel': 'مدة انتظار فحص التقدم',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': 'يستخدم الوضع الافتراضي المهل المدمجة. يمنح الوضع المخصص فحص التقدم والمحاولة البديلة مهلة مشتركة، وقد ينهي الاتصال أو المزوّد الطلب قبلها.',
+  'settings.openchamber.visual.goal.auditTimeoutSecondsAria': 'مدة انتظار فحص التقدم بالثواني',
+  'settings.openchamber.visual.goal.auditTimeout.default': 'افتراضي',
+  'settings.openchamber.visual.goal.auditTimeout.custom': 'مخصص',
   'settings.openchamber.visual.goal.budgetLabel': 'ميزانية الرموز الافتراضية',
   'settings.openchamber.visual.goal.budgetAria': 'تطبيق ميزانية رموز افتراضية على الأهداف الجديدة',
   'settings.openchamber.visual.goal.description': 'فعّل زر الهدف في مربع الكتابة فتصبح رسالتك التالية هدفًا: يواصل الوكيل العمل نحوه تلقائيًا حتى أثناء غيابك، ويُتحقق من تقدّمه بعد كل دور.',

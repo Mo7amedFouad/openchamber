@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -17,6 +18,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode.none': '保存しない',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': '貼り付けた画像のみ',
   'settings.openchamber.visual.field.attachmentSaveMode.all': 'すべての添付ファイル',
+  ...workflowRunsSettingsI18n.ja,
   'settings.machines.title': "マシン",
   'settings.machines.description': "OpenChamber が動作している別のコンピューターです。そのセッションはこのウィンドウに表示され、デスクトップ版ではウィンドウを切り替えたり、別ウィンドウで開いたりもできます。",
   'settings.machines.empty': "マシンはまだありません。ペアリングリンク、アドレスとパスワード、または SSH で追加してください。",
@@ -2640,6 +2642,11 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsLabel': 'ターン上限',
   'settings.openchamber.visual.goal.maxTurnsInfo': 'この回数の自動ターンが終わると、完了したかどうかに関係なくゴールは止まり、あなたに戻ります。既定は 20 です。',
   'settings.openchamber.visual.goal.maxTurnsResetAria': 'ターン上限を 20 に戻す',
+  'settings.openchamber.visual.goal.auditTimeoutLabel': '進捗チェックの待機時間',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': 'デフォルトでは組み込みの時間制限を使います。カスタムでは進捗チェックと代替チェックに共通の時間制限を設定します。接続やプロバイダーによってリクエストが早く終了する場合があります。',
+  'settings.openchamber.visual.goal.auditTimeoutSecondsAria': '進捗チェックの待機時間（秒）',
+  'settings.openchamber.visual.goal.auditTimeout.default': 'デフォルト',
+  'settings.openchamber.visual.goal.auditTimeout.custom': 'カスタム',
   'settings.openchamber.visual.goal.budgetLabel': 'デフォルトのトークン予算',
   'settings.openchamber.visual.goal.budgetAria': '新しいゴールにデフォルトのトークン予算を適用',
   'settings.openchamber.visual.goal.description': 'コンポーザーのターゲットボタンを有効にすると、次のメッセージがゴールになります。エージェントは離席中でも自動的に作業を続け、ターンごとに進捗がチェックされます。',

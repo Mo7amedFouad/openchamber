@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -17,6 +18,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'No guardar',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Solo imágenes pegadas',
   'settings.openchamber.visual.field.attachmentSaveMode.all': 'Todos los adjuntos',
+  ...workflowRunsSettingsI18n.es,
   'settings.machines.title': "Máquinas",
   'settings.machines.description': "Otros equipos con OpenChamber. Sus sesiones aparecen en esta ventana y, en el escritorio, también puedes cambiar una ventana a uno de ellos o abrirlo en su propia ventana.",
   'settings.machines.empty': "Todavía no hay máquinas. Añade una con su enlace de vinculación, su dirección y contraseña, o por SSH.",
@@ -2607,6 +2609,11 @@ export const settingsDict = {
   "settings.openchamber.visual.goal.maxTurnsLabel": "Límite de turnos",
   "settings.openchamber.visual.goal.maxTurnsInfo": "Tras este número de turnos automáticos, el objetivo se detiene y te devuelve el control, esté terminado o no. 20 por defecto.",
   "settings.openchamber.visual.goal.maxTurnsResetAria": "Restablecer el límite de turnos a 20",
+  "settings.openchamber.visual.goal.auditTimeoutLabel": "Espera de la comprobación de progreso",
+  "settings.openchamber.visual.goal.auditTimeoutInfo": "Predeterminado usa los límites integrados. Personalizado fija un plazo común para la comprobación de progreso y su alternativa. La conexión o el proveedor pueden terminar la solicitud antes.",
+  "settings.openchamber.visual.goal.auditTimeoutSecondsAria": "Espera de la comprobación de progreso, en segundos",
+  "settings.openchamber.visual.goal.auditTimeout.default": "Predeterminado",
+  "settings.openchamber.visual.goal.auditTimeout.custom": "Personalizado",
   "settings.openchamber.visual.goal.budgetLabel": "Presupuesto de tokens predeterminado",
   "settings.openchamber.visual.goal.budgetAria": "Aplicar un presupuesto de tokens predeterminado a los nuevos objetivos",
   "settings.openchamber.visual.goal.description": "Activa el botón de diana en el compositor y el próximo mensaje se convierte en un objetivo: el agente sigue trabajando hacia él automáticamente, incluso mientras no estás, y su progreso se comprueba después de cada turno.",

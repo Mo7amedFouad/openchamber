@@ -81,6 +81,7 @@ The animated logo already indicates startup activity, so normal connection state
 
 - API forwarding waits for connected readiness because a URL exists before startup health checks finish and can point at a stale port during restart. Permanent startup errors fail promptly; the bounded wait returns unavailable when startup remains stuck.
 - Windows command shims run directly through `cmd.exe` with a separate shim-path argument and `shell: false`; shell command construction breaks paths containing spaces. CLI path normalization removes one wrapping quote pair, and POSIX discovery avoids interactive login shells.
+- Stopping startup cancels the orphan sweep and preserves unprocessed records. The sweep leaves unverifiable live workers alone, including on Windows and macOS without a native process probe.
 - Managed servers start in a neutral working directory and receive workspace context explicitly through API parameters. Provider environment reads use the child's captured launch environment, while user `OPENCODE_CONFIG` ownership is captured before the managed layer rewrites the child environment.
 - Managed authentication uses username `opencode` and prefers `OPENCODE_PASSWORD` over its legacy name. Background-service credentials are sent only to the matching service origin, with equivalent loopback hosts accepted. The output channel is shared across restarts; Output-panel logging persists diagnostics that extension-host console output does not retain.
 - Shared process-registry, provider-alias, injected-environment and config-shape modules remain thin re-exports of the server implementation. Orphan cleanup stays within the extension's global storage or explicit `OPENCHAMBER_DATA_DIR`, under a VS Code scope. Development extensions use a separate scope per checkout. POSIX child groups exclude the extension host's group, and Windows enumerates descendants before losing their parent.
@@ -147,10 +148,11 @@ unchanged; raw global session records remain available for cleanup.
 
 - `bridge-git-process-runtime.ts`
   - Git process execution and environment setup (`execGit`), including SSH agent socket resolution. Both bridge helpers and `gitService.ts` use this executor; the latter passes the Git binary selected by VS Code's Git extension.
-  - Reads both output streams and gives commands EOF on stdin, after optional `input` bytes. A signal exit is a failure, never exit code zero. File ignore checks pass their deadline to this executor so timeout terminates the child tree rather than abandoning a live command behind `Promise.race`. Other Git commands have no new time limit.
+  - Reads both output streams as UTF-8, also when a character's bytes arrive in two reads, and gives commands EOF on stdin, after optional `input` bytes. A signal exit is a failure, never exit code zero. A run Git did not finish (timeout, cancel, spawn error, signal, shutdown) also returns `failed: true`, so a caller can tell it from Git's own exit 1. An aborted `signal` stops the command the way a timeout does. `local: true` skips the SSH agent lookup for reads that never reach a remote, such as the ignore checks. File ignore checks pass their deadline to this executor so timeout terminates the child tree rather than abandoning a live command behind `Promise.race`. Other Git commands have no new time limit.
   - Tracks outstanding commands through completion and timeout cleanup. Extension deactivation awaits `stopGitProcesses`, which terminates active work and rejects later launches. Operations delegated to VS Code's built-in Git API remain owned by that extension.
 
 - `owned-process.ts`
+  - Managed macOS OpenCode uses the same per-launch stdin lease as Web when system Ruby and Fiddle are available and starts directly otherwise. The supervisor stops only its worker's original group. The registry retains the launch record because detached OpenCode descendants may outlive that group. Git still uses ordinary owned children.
   - Owns background child termination shared by Git and managed OpenCode. POSIX children have a separate process group, which receives SIGKILL after the grace period or root exit so a SIGTERM-resistant descendant cannot survive. Windows enumerates and terminates the tree before losing its root, using an asynchronous hidden `taskkill` invocation. Completion waits for stdio closure; failed termination remains an error.
   - Windows has no SIGTERM, and `taskkill /F` ends OpenCode before it records how its running turns ended: a chat waiting on a question reopened stuck (#5129). The managed OpenCode therefore runs as `serve --stdio` on Windows with a piped stdin. `stopWindowsProcessTree` closes that stdin first; OpenCode reads the EOF as the end of its lease, ends running turns as cancelled and stops its MCP servers. The tree kill runs only if OpenCode is still alive after 3 seconds. VS Code gives `deactivate` 5 seconds before the extension host exits, so the fallback fits inside it; if the host exits earlier, its end of the pipe closes and OpenCode still gets the EOF. The web server stops its OpenCode the same way (`packages/web/server/lib/opencode/managed-process-stop.js`); this copy awaits the asynchronous `taskkill` so its failure stays an error. Git commands and macOS/Linux keep the order above. Readiness accepts the `{"url":"..."}` line `--stdio` prints next to `server listening on`. Checked on Windows 11 with portable VS Code 1.142 and OpenCode 2.0.32, launched both as `opencode.exe` and through the npm `opencode.cmd` shim: closing the window with a question waiting ended the turn, and no OpenCode or MCP process survived, including an MCP server's own child.
 
@@ -174,6 +176,7 @@ unchanged; raw global session records remain available for cleanup.
   - Reads `worktree.directory` through the web server's `config-files.js` reader on the canonical checkout. Both runtimes merge ancestor files and checkout-local configs in OpenCode order, with project files overriding `OPENCODE_CONFIG`; malformed or unreadable configs fail creation before choosing a folder.
   - Preview and creation follow the [worktree path identity rule](../../web/server/lib/git/DOCUMENTATION.md#why-preview-and-creation-resolve-the-parent-after-creating-it), returning canonical paths. Workspace admission stays unchanged.
   - `api:git/diff` and `api:git/file-diff` classify the status path first through `gitPathDiff.ts`, matching the web server's diff routes. The host answers `{ kind: 'diff' | 'file-diff', ..., submodule }` or `{ kind: 'unavailable', reason: 'path_not_found' | 'nested_repository', message }`. Their bridge handlers were dead surface (DiffView is not mounted in VS Code) and are gone; `getGitDiff` remains on the host only for the SCM commit-message generator, and the gitPathDiff contract is covered by `gitPathDiff.test.ts`.
+  - `api:git/apply-hunk` refuses a patch for another file through `gitHunkTarget.ts`, which reads the `---` and `+++` names with the web server's `patchLinePath` (`git/patch-paths.ts`), so a name git quotes, such as `café.ts`, is compared by its real name.
   - `api:git/status` rows carry a rename's or copy's source as `previousPath`, as the web server's status does: from the Git API change's `originalUri`, or from the source entry `git status -z` lists after the destination in the raw fallback. The Changes view that reads it is not mounted here; the field keeps the status contract the same on every runtime.
   - Fetches the current tracked source branch once before worktree creation, for at most 30 seconds, since an SSH agent that asks in a dialog holds Git until answered. Fetch failure or timeout falls back to the local branch and reports it to the shared UI. As on the web server, validation accepts a remote start branch whose remote-tracking ref exists locally and fetches it (with the same limit) only when it is missing, and upstream setup reads only local refs; asking the remote at those steps put a second approval dialog in front of every new worktree.
   - A new worktree first runs the project's start command, read from the running OpenCode through the web server's `lib/opencode/project-start-command.js` (wired in `extension.ts`), then the start command the request names.
@@ -188,7 +191,7 @@ unchanged; raw global session records remain available for cleanup.
   - Uses shared FS helpers via injected dependencies.
 
 - `bridge-fs-helpers-runtime.ts`
-  - Search ignore checks use `git check-ignore --stdin -z` to match original Unicode, whitespace and newline-containing names. Quoted line output would miss those ignored entries.
+  - File list and search ignore checks use the server's `listIgnoredPathsWithin` (`packages/web/server/lib/git/ignored-paths.ts`), which checks each name against the ignore rules by its own spelling: Unicode, whitespace, newlines, `[` and a leading `:` included. Both go through `listGitIgnored` in `bridge-fs-helpers-runtime.ts`, so they run Git the same way. A file search passes its cancel signal to every walk, to `listGitIgnored` and, as a cancellation token, to `workspace.findFiles`, so a search the webview cancelled starts no Git, no index copy and no fuzzy pass after the cancel.
   - Filesystem/path/search helper functions:
     - path normalization and resolution
     - directory listing
@@ -482,7 +485,11 @@ session sidebar's export "Reveal" action), and `api:fs:reverted-folders:check-re
 and `api:fs:reverted-folders:remove`. Revert checks for restore collisions in
 the extension host before OpenCode changes files. The bridge then removes
 eligible empty directories. Both handlers use the web server's
-`reverted-folders.ts` filesystem logic.
+`reverted-folders.ts` filesystem logic. Conversation-only rewind goes through
+`api:proxy` to the connected OpenCode's conversation rewind route. The stock
+CLI refuses it, and the webview never falls back to the folder bridge or a
+file rewind. An external connection to the OpenChamber bundle can serve the
+transcript-only route.
 
 Maintenance: reviews, changelog entries, and parity claims consult this map;
 whoever mounts or unmounts a surface updates it in the same change.

@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -17,6 +18,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'לא לשמור',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'רק תמונות שהודבקו',
   'settings.openchamber.visual.field.attachmentSaveMode.all': 'כל הקבצים המצורפים',
+  ...workflowRunsSettingsI18n.he,
   'settings.machines.title': "מחשבים",
   'settings.machines.description': "מחשבים אחרים שמריצים OpenChamber. הסשנים שלהם מופיעים בחלון הזה, ובאפליקציית שולחן העבודה אפשר גם להעביר אליהם חלון או לפתוח אותם בחלון נפרד.",
   'settings.machines.empty': "אין עדיין מחשבים. אפשר להוסיף מחשב באמצעות קישור הצימוד שלו, הכתובת והסיסמה שלו או SSH.",
@@ -2631,6 +2633,11 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsLabel': 'מגבלת תורות',
   'settings.openchamber.visual.goal.maxTurnsInfo': 'אחרי מספר זה של תורות אוטומטיים היעד נעצר והשליטה חוזרת אליך, בין אם הושלם ובין אם לא. ברירת המחדל: 20.',
   'settings.openchamber.visual.goal.maxTurnsResetAria': 'איפוס מגבלת התורות ל-20',
+  'settings.openchamber.visual.goal.auditTimeoutLabel': 'זמן המתנה לבדיקת התקדמות',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': 'ברירת מחדל משתמשת במגבלות הזמן המובנות. מצב מותאם אישית קובע מגבלת זמן משותפת לבדיקת ההתקדמות ולבדיקה החלופית. החיבור או הספק יכולים לסיים את הבקשה מוקדם יותר.',
+  'settings.openchamber.visual.goal.auditTimeoutSecondsAria': 'זמן המתנה לבדיקת התקדמות, בשניות',
+  'settings.openchamber.visual.goal.auditTimeout.default': 'ברירת מחדל',
+  'settings.openchamber.visual.goal.auditTimeout.custom': 'מותאם אישית',
   'settings.openchamber.visual.goal.budgetLabel': 'תקציב טוקנים ברירת מחדל',
   'settings.openchamber.visual.goal.budgetAria': 'החלת תקציב טוקנים ברירת מחדל על יעדים חדשים',
   'settings.openchamber.visual.goal.description': 'אפשר להפעיל את כפתור המטרה בתיבת הכתיבה, וההודעה הבאה תהפוך ליעד: הסוכן ממשיך לעבוד לעברו באופן אוטומטי, גם כשאינך ליד המחשב, וההתקדמות נבדקת אחרי כל תור.',

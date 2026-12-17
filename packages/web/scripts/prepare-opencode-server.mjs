@@ -65,6 +65,72 @@ const claudeAgentSdkPlugin = (sdkEntry) => ({
   },
 });
 
+const worktreeReleasePlugin = (rewritten) => ({
+  name: 'opencode-windows-worktrees',
+  setup(build) {
+    build.onResolve({ filter: /^openchamber:windows-worktrees$/ }, () => ({ path: path.join(webRoot, 'opencode-server', 'windows-worktrees.mjs') }));
+    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]instance\.js$/ }, async (args) => {
+      const code = await Bun.file(args.path).text();
+      const boot = 'Layer.tap(() => Effect.logInfo("location services booted",';
+      if (!code.includes(boot)) throw new Error('Cannot find OpenCode location boot');
+      rewritten.add('boot');
+      return {
+        loader: 'js',
+        contents: `import { Service as OCWorktree } from "./worktree.js";
+import { Service as OCLocation } from "./location.js";
+import { Service as OCLifecycle } from "./location-lifecycle.js";
+import { Service as OCShell } from "./shell.js";
+import { Service as OCPty } from "./pty.js";\n${code}`
+          .replace(boot, `Layer.tap((context) => process.platform === "win32" && options.host && !ref.workspaceID
+            ? Context.get(options.host.context, OCWorktree).windows?.observe(Context.get(context, OCLocation), {
+                lifecycle: Context.get(context, OCLifecycle),
+                shell: Context.get(context, OCShell),
+                pty: Context.get(context, OCPty),
+              }) ?? Effect.void
+            : Effect.void), ${boot}`),
+      };
+    });
+    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async (args) => {
+      const code = await Bun.file(args.path).text();
+      const moved = 'Moved: (result) => drain(sessionID, result.at, promotable),';
+      const children = 'const children = yield* store.list({ directory: session.location.directory, parentID: session.id });';
+      if (code.includes(moved) || (code.includes('Effect.fn("SessionMove.move")') && code.includes(children))) {
+        const release = 'afterWorktreeMove(Effect, bus, store, session)';
+        rewritten.add(code.includes(moved) ? 'active' : 'idle');
+        return {
+          loader: 'js',
+          contents: `import { afterWorktreeMove } from "openchamber:windows-worktrees";\n${code}`
+            .replace(moved, `Moved: (result) => ${release}.pipe(Effect.andThen(() => drain(sessionID, result.at, promotable))),`)
+            .replace(children, `if (!admitted) yield* ${release};\n${children}`),
+        };
+      }
+      const failure = 'function removeFailure(directory, error) {';
+      if (code.includes(failure) && code.includes('it has modified or untracked files.')) {
+        rewritten.add('failure');
+        return {
+          loader: 'js',
+          contents: `import { leftoverMessage } from "openchamber:windows-worktrees";\n${code}`
+            .replace(failure, `${failure}\n  if (error.message === leftoverMessage) return directory + ": " + leftoverMessage;`),
+        };
+      }
+      const remove = 'const remove = Effect.fn("Worktree.remove")';
+      if (!code.includes(remove)) return undefined;
+      const call = 'const removed = yield* strategy.remove({';
+      const service = 'list: Effect.fn("Worktree.list")';
+      if (!code.includes(call) || !code.includes(service)) throw new Error('Cannot find OpenCode worktree strategy removal');
+      rewritten.add('remove');
+      return {
+        loader: 'js',
+        contents: `import { windowsWorktrees } from "openchamber:windows-worktrees";\n${code}`
+          .replace(remove, `const windows = process.platform === "win32" && local ? yield* windowsWorktrees({ Effect, bus, locations, ops, changed, Worktree, processService, ChildProcess }) : undefined;\n${remove}`)
+          .replace(call, `const removeCheckout = windows ? (request) => windows.remove(row, strategy, request) : (request) => strategy.remove(request);
+    const removed = yield* removeCheckout({`)
+          .replace(service, `windows, ${service}`),
+      };
+    });
+  },
+});
+
 const headWatchPlugin = (rewritten) => ({
   name: 'opencode-head-watch',
   setup(build) {
@@ -121,6 +187,97 @@ const mcpPoolCwdPlugin = (rewritten) => ({
         loader: 'js',
         contents: `${code.slice(0, pooledIdx)}${pooledReplacement}${code.slice(pooledIdx + pooledLine.length)}`,
       };
+    });
+  },
+});
+
+const CONVERSATION_REVERT_MARKER = 'openchamber:conversation-revert:v1';
+const STAGED_FILE_REVERT = 'openchamber:staged-file-revert';
+const STAGED_FILE_REVERT_DEFECT = `Symbol.for(${JSON.stringify(STAGED_FILE_REVERT)})`;
+const preserveRevertFilesPlugin = (rewritten) => ({
+  name: 'opencode-preserve-revert-files',
+  setup(build) {
+    build.onLoad({ filter: /[/\\]@opencode[/\\]protocol[/\\]dist[/\\]groups[/\\]session\.js$/ }, async ({ path }) => {
+      const code = await Bun.file(path).text();
+      const endpoint = /\.add\(HttpApiEndpoint\.post\("session\.revert\.stage",[\s\S]+?\n\s*\}\)\)\)/;
+      const match = endpoint.exec(code);
+      if (!match) throw new Error('Cannot find the OpenCode revert stage endpoint');
+      const conversation = match[0]
+        .replaceAll('session.revert.stage', 'session.revert.conversation')
+        .replace('/revert/stage', '/revert/conversation-only')
+        .replace(', files: Schema.Boolean.pipe(Schema.optional)', ', clear: Schema.Boolean.pipe(Schema.optional), expectedMessageID: SessionMessage.ID.pipe(Schema.optional)')
+        .replace('SessionBusyError, UnknownError]', `SessionBusyError, UnknownError, Schema.Struct({ code: Schema.Literal(${JSON.stringify(STAGED_FILE_REVERT)}) }).annotate({ httpApiStatus: 409 })]`)
+        .replace('Stage session revert', 'Stage conversation rewind')
+        .replace('Stage or move a reversible session boundary and optionally apply its file changes.', 'Stage a reversible session boundary without touching workspace files.');
+      rewritten.add('endpoint');
+      return { loader: 'js', contents: code.replace(endpoint, `${match[0]}\n    ${conversation}`) };
+    });
+    build.onLoad({ filter: /[/\\]@opencode[/\\]server[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async ({ path }) => {
+      const code = await Bun.file(path).text();
+      const handler = /\.handle\("session\.revert\.stage",[\s\S]+?\n\s*\}\)\)(?=\.handle\("session\.revert\.clear")/;
+      const match = handler.exec(code);
+      if (!match) return undefined;
+      const call = 'session.revert.stage({ ...ctx.params, ...ctx.payload })';
+      const invocation = `${call}.pipe(`;
+      if (!match[0].includes(invocation)) throw new Error('Cannot find the OpenCode revert stage invocation');
+      const conversation = match[0].replaceAll('"session.revert.stage"', '"session.revert.conversation"')
+        .replace('files: ctx.payload.files', 'clear: ctx.payload.clear')
+        .replace(invocation, `session.revert.stage({ ...ctx.params, ...ctx.payload, files: ctx.payload.clear ? "clear-conversation" : "preserve" }).pipe(
+          Effect.catchCause((cause) => cause.reasons.length === 1 && __ocCause.isDieReason(cause.reasons[0]) && cause.reasons[0].defect === ${STAGED_FILE_REVERT_DEFECT}
+            ? Effect.fail({ code: ${JSON.stringify(STAGED_FILE_REVERT)} })
+            : Effect.failCause(cause)), `);
+      rewritten.add('handler');
+      return { loader: 'js', contents: `import { Cause as __ocCause } from "effect";\n${code.replace(handler, `${match[0]}${conversation}`)}` };
+    });
+    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async ({ path }) => {
+      const code = await Bun.file(path).text();
+      const adapter = /(sessions\.operations\.revert\.stage\(input\.sessionID, \{\s*messageID: input\.messageID,\s*files: input\.files,)/;
+      if (adapter.test(code)) {
+        rewritten.add('adapter');
+        return { loader: 'js', contents: code.replace(adapter, '$1 expectedMessageID: input.expectedMessageID,') };
+      }
+      const service = /(Effect.fn\("Session\.revert\.stage"\)[\s\S]+?files: input\.files,)/;
+      if (service.test(code)) {
+        rewritten.add('service');
+        return { loader: 'js', contents: code.replace(service, '$1 expectedMessageID: input.expectedMessageID,') };
+      }
+      const projector = /(case \w+\.RevertEvent\.(?:Staged|Cleared)\.type:)\s*repl\.forget\(event.data.sessionID\);\s*return setSession\(db, event.data.sessionID, (\{ revert: (?:event.data.revert|null), time_updated: event.created \})\);/g;
+      if (code.includes('.RevertEvent.Staged.type:')) {
+        const table = /return db.update\((\w+)\).set\(values\).where\(eq\(\1.id, sessionID\)\)/.exec(code)?.[1];
+        if (!table || [...code.matchAll(projector)].length !== 2) throw new Error('Cannot guard the conversation revert projection');
+        rewritten.add('projector');
+        return { loader: 'js', contents: code.replace(projector, (_original, label, update) => `${label}
+      return Effect.gen(function* () {
+        const expected = event.metadata?.openchamberConversationRevert;
+        if (expected !== undefined) {
+          const row = yield* db.select({ revert: ${table}.revert }).from(${table}).where(eq(${table}.id, event.data.sessionID)).get().pipe(Effect.orDie);
+          const current = row?.revert;
+          const allowed = expected === null
+            ? row && !(current?.snapshot && current.files?.length)
+            : current?.partID === ${JSON.stringify(CONVERSATION_REVERT_MARKER)} && current.messageID === expected;
+          if (!allowed) {
+            if (current?.snapshot && current.files?.length) return yield* Effect.die(${STAGED_FILE_REVERT_DEFECT});
+            return yield* Effect.die(new Error("The staged rewind changed"));
+          }
+        }
+        repl.forget(event.data.sessionID);
+        yield* setSession(db, event.data.sessionID, ${update});
+      });`) };
+      }
+      if (!code.includes('Effect.fn("SessionRevert.stage")')) return undefined;
+      const stage = /const snapshot = yield\* \w+;\s*const original = input\.session\.revert\?\.snapshot[\s\S]+?yield\* bus\.publish\((\w+\.RevertEvent)\.Staged,/;
+      if (!stage.test(code)) throw new Error('Cannot find the OpenCode revert snapshot restore');
+      rewritten.add('stage');
+      return { loader: 'js', contents: code.replace(stage, (original, event) => `
+    if (input.files === "preserve" || input.files === "clear-conversation") {
+      const clear = input.files === "clear-conversation";
+      const revert = { messageID: input.messageID, partID: ${JSON.stringify(CONVERSATION_REVERT_MARKER)}, files: [] };
+      const options = { metadata: { openchamberConversationRevert: clear ? input.messageID : (input.expectedMessageID ?? null) } };
+      if (clear) yield* bus.publish(${event}.Cleared, { sessionID: input.session.id }, options);
+      else yield* bus.publish(${event}.Staged, { sessionID: input.session.id, revert }, options);
+      return revert;
+    }
+    ${original}`) };
     });
   },
 });
@@ -330,8 +487,10 @@ export const bundleOpenCodeServer = async ({
   const claudeAgentSdkEntry = path.join(claudeAgentSdkDir, readManifest(claudeAgentSdkDir).exports['.'].default);
 
   const headWatches = new Set();
+  const worktreeReleases = new Set();
   const mcpPoolCwds = new Set();
   const generateLocations = new Set();
+  const preserveRevertFiles = new Set();
   const workerUrls = new Set();
   const clientTlsAgents = new Set();
   const rewrittenPluginOptions = new Set();
@@ -353,9 +512,11 @@ export const bundleOpenCodeServer = async ({
     plugins: [
       claudeAgentSdkPlugin(claudeAgentSdkEntry),
       headWatchPlugin(headWatches),
+      worktreeReleasePlugin(worktreeReleases),
       mcpPoolCwdPlugin(mcpPoolCwds),
       generateLocationPlugin(generateLocations),
       pluginOptionsPlugin(rewrittenPluginOptions, path.join(webRoot, 'opencode-server', 'plugin-secrets.mjs')),
+      preserveRevertFilesPlugin(preserveRevertFiles),
       workerUrlPlugin(workerUrls),
       clientTlsHttp1Plugin(clientTlsAgents),
       pacoteGitFallbackPlugin(pacoteGitFallbacks),
@@ -368,6 +529,8 @@ export const bundleOpenCodeServer = async ({
     throw new Error('Bundling the OpenCode server failed');
   }
   if (headWatches.size === 0) throw new Error('Failed to rewrite the HEAD watch');
+  if (worktreeReleases.size !== 5) throw new Error('Failed to bundle Windows worktree release');
+  if (preserveRevertFiles.size !== 6) throw new Error('Failed to bundle conversation-only revert staging');
   if (generateLocations.size === 0) throw new Error('Failed to rewrite GenerateHandler location resolution');
   if (clientTlsAgents.size === 0) throw new Error('Failed to keep the client-certificate agent on HTTP/1.1');
   if (rewrittenPluginOptions.size === 0) throw new Error('Failed to rewrite OpenCode plugin option resolution');

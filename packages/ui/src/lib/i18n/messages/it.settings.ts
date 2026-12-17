@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -17,6 +18,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Non salvare',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Solo immagini incollate',
   'settings.openchamber.visual.field.attachmentSaveMode.all': 'Tutti gli allegati',
+  ...workflowRunsSettingsI18n.it,
   'settings.machines.title': "Macchine",
   'settings.machines.description': "Altri computer che eseguono OpenChamber. Le loro sessioni appaiono in questa finestra, e sul desktop puoi anche passare una finestra a una di esse o aprirla in una finestra separata.",
   'settings.machines.empty': "Ancora nessuna macchina. Aggiungine una con un link di abbinamento creato su di essa, con il suo indirizzo e la password, oppure via SSH.",
@@ -2565,6 +2567,11 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsLabel': "Limite di turni",
   'settings.openchamber.visual.goal.maxTurnsInfo': "Dopo questo numero di turni automatici l'obiettivo si ferma e torna a te, completato o no. 20 per impostazione predefinita.",
   'settings.openchamber.visual.goal.maxTurnsResetAria': "Reimposta il limite di turni a 20",
+  'settings.openchamber.visual.goal.auditTimeoutLabel': 'Attesa del controllo di avanzamento',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': 'Predefinito usa i limiti integrati. Personalizzato imposta un limite condiviso per il controllo di avanzamento e quello di riserva. La connessione o il fornitore possono interrompere la richiesta prima.',
+  'settings.openchamber.visual.goal.auditTimeoutSecondsAria': 'Attesa del controllo di avanzamento, in secondi',
+  'settings.openchamber.visual.goal.auditTimeout.default': 'Predefinito',
+  'settings.openchamber.visual.goal.auditTimeout.custom': 'Personalizzato',
   'settings.openchamber.visual.goal.budgetLabel': "Budget di token predefinito",
   'settings.openchamber.visual.goal.budgetAria': "Applica un budget di token predefinito ai nuovi obiettivi",
   'settings.openchamber.visual.goal.description': "Attiva il pulsante obiettivo nel composer e il messaggio successivo diventa un obiettivo: l'agente continua a lavorarci in modo automatico, anche mentre sei via, e i progressi vengono controllati dopo ogni turno.",

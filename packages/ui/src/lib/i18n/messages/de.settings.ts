@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -17,6 +18,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Nicht speichern',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Nur eingefügte Bilder',
   'settings.openchamber.visual.field.attachmentSaveMode.all': 'Alle Anhänge',
+  ...workflowRunsSettingsI18n.de,
   'settings.machines.title': "Maschinen",
   'settings.machines.description': "Andere Computer mit OpenChamber. Ihre Sitzungen erscheinen in diesem Fenster, und am Desktop kannst du ein Fenster auch darauf umschalten oder sie in einem eigenen Fenster öffnen.",
   'settings.machines.empty': "Noch keine Maschinen. Füge eine über ihren Kopplungslink, ihre Adresse mit Passwort oder per SSH hinzu.",
@@ -2565,6 +2567,11 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsLabel': 'Zuglimit',
   'settings.openchamber.visual.goal.maxTurnsInfo': 'Nach so vielen automatischen Zügen stoppt ein Ziel und gibt an dich zurück, ob fertig oder nicht. Standard: 20.',
   'settings.openchamber.visual.goal.maxTurnsResetAria': 'Zuglimit auf 20 zurücksetzen',
+  'settings.openchamber.visual.goal.auditTimeoutLabel': 'Wartezeit der Fortschrittsprüfung',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': 'Standard verwendet die eingebauten Fristen. Benutzerdefiniert setzt eine gemeinsame Frist für die Fortschrittsprüfung und die Ausweichprüfung. Die Verbindung oder der Anbieter kann die Anfrage früher beenden.',
+  'settings.openchamber.visual.goal.auditTimeoutSecondsAria': 'Wartezeit der Fortschrittsprüfung in Sekunden',
+  'settings.openchamber.visual.goal.auditTimeout.default': 'Standard',
+  'settings.openchamber.visual.goal.auditTimeout.custom': 'Benutzerdefiniert',
   'settings.openchamber.visual.goal.budgetLabel': 'Standard-Token-Budget',
   'settings.openchamber.visual.goal.budgetAria': 'Ein Standard-Token-Budget für neue Ziele anwenden',
   'settings.openchamber.visual.goal.description': 'Aktiviere die Ziel-Schaltfläche im Composer. Die nächste Nachricht wird zu einem Ziel: Der Agent arbeitet automatisch daran, auch wenn du weg bist, und nach jedem Zug wird der Fortschritt geprüft.',

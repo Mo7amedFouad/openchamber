@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -17,6 +18,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode.none': "Don't save",
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Only pasted images',
   'settings.openchamber.visual.field.attachmentSaveMode.all': 'All attachments',
+  ...workflowRunsSettingsI18n.en,
   'settings.machines.title': "Machines",
   'settings.machines.description': "Other computers running OpenChamber. Their sessions show in this window, and on the desktop you can also switch a window to one or open it in its own window.",
   'settings.machines.empty': "No machines yet. Add one with a pairing link from it, its address and password, or SSH.",
@@ -2657,6 +2659,11 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsLabel': 'Turn limit',
   'settings.openchamber.visual.goal.maxTurnsInfo': 'After this many automatic turns a goal stops and hands back to you, done or not. 20 by default.',
   'settings.openchamber.visual.goal.maxTurnsResetAria': 'Reset the turn limit to 20',
+  'settings.openchamber.visual.goal.auditTimeoutLabel': 'Progress check wait',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': 'Default uses the built-in time limits. Custom gives the progress check and its fallback one shared limit. The connection or provider can still end a request sooner.',
+  'settings.openchamber.visual.goal.auditTimeoutSecondsAria': 'Progress check wait, in seconds',
+  'settings.openchamber.visual.goal.auditTimeout.default': 'Default',
+  'settings.openchamber.visual.goal.auditTimeout.custom': 'Custom',
   'settings.openchamber.visual.goal.budgetLabel': 'Default token budget',
   'settings.openchamber.visual.goal.budgetAria': 'Apply a default token budget to new goals',
   'settings.openchamber.visual.goal.description': 'Arm the target button in the composer and the next message becomes a goal: the agent keeps working toward it automatically, even while you are away, and its progress is checked after every turn.',

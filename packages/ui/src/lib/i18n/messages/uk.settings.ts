@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -17,6 +18,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Не зберігати',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Лише вставлені зображення',
   'settings.openchamber.visual.field.attachmentSaveMode.all': 'Усі вкладення',
+  ...workflowRunsSettingsI18n.uk,
   'settings.machines.title': "Машини",
   'settings.machines.description': "Інші комп’ютери з OpenChamber. Їхні сесії видно в цьому вікні, а на десктопі можна ще й перемкнути на машину вікно або відкрити її в окремому вікні.",
   'settings.machines.empty': "Машин ще немає. Додайте машину за посиланням для з’єднання, її адресою й паролем або через SSH.",
@@ -2607,6 +2609,11 @@ export const settingsDict = {
   "settings.openchamber.visual.goal.maxTurnsLabel": "Ліміт ходів",
   "settings.openchamber.visual.goal.maxTurnsInfo": "Після стількох автоматичних ходів ціль зупиняється й повертає керування вам, хай навіть не завершена. За замовчуванням 20.",
   "settings.openchamber.visual.goal.maxTurnsResetAria": "Скинути ліміт ходів до 20",
+  "settings.openchamber.visual.goal.auditTimeoutLabel": "Очікування перевірки прогресу",
+  "settings.openchamber.visual.goal.auditTimeoutInfo": "За замовчуванням діють вбудовані обмеження часу. Власний ліміт спільний для перевірки прогресу й запасної спроби. З’єднання або провайдер можуть завершити запит раніше.",
+  "settings.openchamber.visual.goal.auditTimeoutSecondsAria": "Очікування перевірки прогресу, у секундах",
+  "settings.openchamber.visual.goal.auditTimeout.default": "За замовчуванням",
+  "settings.openchamber.visual.goal.auditTimeout.custom": "Власне",
   "settings.openchamber.visual.goal.budgetLabel": "Типовий бюджет токенів",
   "settings.openchamber.visual.goal.budgetAria": "Застосовувати типовий бюджет токенів до нових цілей",
   "settings.openchamber.visual.goal.description": "Увімкніть кнопку-мішень у полі вводу — і наступне повідомлення стане ціллю: агент автоматично працюватиме над нею, навіть поки вас немає поруч, а після кожного ходу прогрес перевірятиметься.",
