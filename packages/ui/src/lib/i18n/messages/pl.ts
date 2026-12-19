@@ -37,6 +37,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
@@ -45,6 +46,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -276,6 +278,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n.pl,
   ...sessionCostI18n.pl,
   ...connectionHeartbeatI18n.pl,
+  ...scheduledTaskProjectsI18n.pl,
   ...machineUsageI18n.pl,
   ...openCodeProxyI18n.pl,
   ...workStatusAccountsI18n.pl,
@@ -284,6 +287,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n.pl,
   ...consoleBudgetsI18n.pl,
   ...imageToolI18n.pl,
+  ...openCodeVoiceI18n.pl,
   ...sharePagesI18n.pl,
   ...receivedPagesI18n.pl,
   ...accountPagesI18n.pl,
@@ -362,6 +366,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.message.context.codeCommentFile': 'Komentarz do {file}',
   'chat.message.context.chatQuote': 'Cytat z wcześniejszej wiadomości',
   'chat.message.context.showQuoteSource': 'Pokaż w oryginalnej wiadomości',
+  'chat.message.context.jumpToUserMessage': 'Przejdź do wiadomości użytkownika',
   'chat.message.context.fileQuote': 'Zaznaczenie z {file}',
   'chat.chatInput.chatQuoteContextRemove': 'Usuń cytaty z czatu',
   'chat.chatInput.contextPreview.edit': 'Edytuj komentarz',
@@ -849,6 +854,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.targetHint': 'Czeka w kolejce wiadomości, aż sesja będzie bezczynna. Wartości domyślne zachowują wybór sesji docelowej.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'Nie udało się wczytać sesji tego projektu.',
   'sessions.scheduledTasks.editor.targetRetry': 'Spróbuj ponownie',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': 'Nie udało się wczytać modeli i agentów dla Czatów.',
+  'sessions.scheduledTasks.editor.projectRemoved': 'Ten projekt został usunięty, więc nie można wczytać jego modeli i agentów.',
   'sessions.scheduledTasks.editor.targetRequired': 'Wybierz sesję docelową.',
   'sessions.scheduledTasks.editor.target.search': 'Szukaj sesji',
   'sessions.scheduledTasks.editor.target.empty': 'Ten projekt nie ma sesji.',
@@ -1217,7 +1224,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'Zdefiniuj zaplanowane zadanie w prowadzonym dialogu.',
   'chat.chatInput.toast.craftGoalFailed': 'Nie udało się rozpocząć tworzenia Goal',
   'chat.chatInput.toast.scheduleTaskFailed': 'Nie udało się rozpocząć konfiguracji zaplanowanego zadania',
-  'chat.commandAutocomplete.command.catchUpDescription': 'Przywróć kontekst: nad czym pracowałeś i od czego kontynuować.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'W nowym czacie przejrzyj prace w toku. W istniejącym agent może wysłać zmiany, zamknąć PR-y i zgłoszenia oraz oznaczyć czat jako zakończony.',
   'chat.commandAutocomplete.command.debugDescription': 'Prowadzone badanie pierwotnej przyczyny błędu przed zaproponowaniem poprawki.',
   'chat.commandAutocomplete.command.weighDescription': 'Rozważ 2-3 podejścia z kompromisami i rekomendacją, zanim się zdecydujesz.',
   'chat.commandAutocomplete.command.btwDescription': 'Zadaj pytanie poboczne w tymczasowej sesji potomnej, nie przerywając tego czatu.',
@@ -1631,6 +1638,19 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.placeholder.shell': 'Wpisz polecenie powłoki...',
   'chat.chatInput.agentStatus.nextMessage': 'Następna wiadomość trafi do {agent}',
   'chat.chatInput.agentStatus.selected': 'Wybrany agent: {agent}',
+  'voice.chat.mode': 'Rozmowa',
+  'voice.chat.starting': 'Uruchamianie…',
+  'voice.chat.speaking': 'Mówisz',
+  'voice.chat.reading': 'Agent mówi',
+  'voice.chat.working': 'Agent pracuje',
+  'voice.chat.failed': 'Błąd dźwięku. Spróbuj ponownie.',
+  'voice.chat.paused': 'Mikrofon wyłączony',
+  'voice.chat.listening': 'Słucham · Autowysyłanie',
+  'voice.chat.stop': 'Zatrzymaj agenta',
+  'voice.chat.mute': 'Wycisz',
+  'voice.chat.resume': 'Wznów',
+  'voice.chat.end': 'Zakończ',
+  'voice.chat.switchHere': 'Rozmawiaj tutaj',
   'chat.dictation.start': 'Rozpocznij dyktowanie',
   'chat.dictation.overlayAria': 'Dyktowanie',
   'chat.dictation.downloadingModel': 'Pobieranie modelu mowy...',
@@ -2059,6 +2079,8 @@ export const dict: Record<I18nKey, string> = {
   'walkthrough.export.menuAria': 'Eksportuj przewodnik',
   'walkthrough.blocked.noModel.title': 'Brak dostępnego małego modelu',
   'walkthrough.blocked.noModel.description': 'Zaloguj się u dostawcy modeli, aby wygenerować przegląd.',
+  'walkthrough.blocked.trustRequired.title': 'Wymagane zaufanie do folderu',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber nie może odczytać modeli w {directory}, dopóki nie zaufasz jego konfiguracji. Zaufaj folderowi i spróbuj ponownie.',
   'walkthrough.blocked.emptyDiff.title': 'Nie ma czego przeglądać',
   'walkthrough.blocked.emptyDiff.description': 'W tym zakresie nie ma jeszcze zmian.',
   'walkthrough.blocked.contextTooSmall.title': 'Te różnice są za duże dla bieżącego modelu',
@@ -3904,6 +3926,24 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.pinned.unpin': 'Odepnij wiadomość',
   'chat.workStatus.pinned.reveal': 'Przejdź do wiadomości',
   'chat.workStatus.pinned.unpinFailed': 'Nie udało się odpiąć wiadomości',
+  'chat.workStatus.section.openDecisions': 'Otwarte decyzje',
+  'chat.workStatus.openDecisions.untitledBlock': 'Wybory w odpowiedzi',
+  'chat.workStatus.openDecisions.untitledPage': 'Strona',
+  'chat.workStatus.openDecisions.locating': 'Strona, wyszukiwanie…',
+  'chat.workStatus.openDecisions.hiddenByRevert': 'Ukryta przez cofnięcie',
+  'chat.workStatus.openDecisions.notFound': 'Nie znaleziono w tej sesji',
+  'chat.workStatus.openDecisions.scanning': 'Odczyt wiadomości…',
+  'chat.workStatus.openDecisions.rechecking': 'Ponowne sprawdzanie…',
+  'chat.workStatus.openDecisions.checking': 'Niektóre odpowiedzi są nadal sprawdzane',
+  'chat.workStatus.openDecisions.unknown': 'Nie udało się sprawdzić niektórych odpowiedzi',
+  'chat.workStatus.openDecisions.error': 'Nie udało się odczytać wiadomości',
+  'chat.workStatus.openDecisions.retry': 'Spróbuj ponownie',
+  'chat.workStatus.openDecisions.incomplete': 'Starsze wiadomości nie zostały jeszcze sprawdzone',
+  'chat.workStatus.openDecisions.checkOlder': 'Sprawdź starsze',
+  'chat.workStatus.openDecisions.pagesLoading': 'Wczytywanie otwartych stron',
+  'chat.workStatus.openDecisions.pagesFailed': 'Nie udało się odczytać otwartych stron',
+  'chat.workStatus.openDecisions.pagesUnavailable': 'Strony nie są tu dostępne',
+  'chat.workStatus.openDecisions.none': 'Brak otwartych decyzji',
   'chat.workStatus.action.openContext': 'Otwórz panel kontekstu',
   'chat.workStatus.section.linkedIssues': 'Powiązane',
   'chat.workStatus.linkedIssues.openOnProvider': 'Otwórz {reference} w {provider}',

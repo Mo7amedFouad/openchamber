@@ -37,6 +37,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
@@ -45,6 +46,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -249,6 +251,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.message.context.codeCommentFile': 'تعليق على {file}',
   'chat.message.context.chatQuote': 'مقتبس من رسالة سابقة',
   'chat.message.context.showQuoteSource': 'إظهار في الرسالة الأصلية',
+  'chat.message.context.jumpToUserMessage': 'الانتقال إلى رسالة المستخدم',
   'chat.message.context.fileQuote': 'تحديد من {file}',
   'chat.chatInput.chatQuoteContextRemove': 'إزالة اقتباسات المحادثة',
   'chat.chatInput.contextPreview.edit': 'تعديل التعليق',
@@ -557,6 +560,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.targetHint': 'ينتظر في قائمة انتظار الرسائل حتى تصبح الجلسة خاملة. خيار استخدام الإعدادات الافتراضية يبقي على اختيارات الجلسة المستهدفة.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'تعذّر تحميل جلسات هذا المشروع.',
   'sessions.scheduledTasks.editor.targetRetry': 'حاول مرة أخرى',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': 'تعذّر تحميل النماذج والوكلاء الخاصة بالمحادثات.',
+  'sessions.scheduledTasks.editor.projectRemoved': 'تمت إزالة هذا المشروع، لذا لا يمكن تحميل نماذجه ووكلائه.',
   'sessions.scheduledTasks.editor.targetRequired': 'اختر الجلسة المستهدفة.',
   'sessions.scheduledTasks.editor.target.search': 'البحث في الجلسات',
   'sessions.scheduledTasks.editor.target.empty': 'لا توجد جلسات في هذا المشروع.',
@@ -1562,6 +1567,8 @@ export const dict: Record<I18nKey, string> = {
   'walkthrough.export.menuAria': 'تصدير جولة الشرح',
   'walkthrough.blocked.noModel.title': 'لا يتوفر نموذج صغير',
   'walkthrough.blocked.noModel.description': 'سجّل الدخول إلى موفر نماذج لإنشاء مراجعة.',
+  'walkthrough.blocked.trustRequired.title': 'يلزم الوثوق بالمجلد',
+  'walkthrough.blocked.trustRequired.description': 'لا يستطيع OpenChamber قراءة النماذج في {directory} حتى تثق في إعداداته. ثق بالمجلد ثم تحقق مرة أخرى.',
   'walkthrough.blocked.emptyDiff.title': 'لا شيء للمراجعة',
   'walkthrough.blocked.emptyDiff.description': 'لا توجد تغييرات في هذا النطاق بعد.',
   'walkthrough.blocked.contextTooSmall.title': 'هذه الفروقات كبيرة جدًا على النموذج الحالي',
@@ -2560,7 +2567,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'تحديد مهمة مجدولة عبر حوار موجّه.',
   'chat.chatInput.toast.craftGoalFailed': 'تعذّر بدء صياغة الهدف',
   'chat.chatInput.toast.scheduleTaskFailed': 'تعذّر بدء إعداد المهمة المجدولة',
-  'chat.commandAutocomplete.command.catchUpDescription': 'استعادة السياق: ما كنت تعمل عليه ومن أين تكمل.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'في محادثة جديدة، راجع الجلسات قيد العمل. في محادثة قائمة، يمكن للوكيل رفع التغييرات وإغلاق طلبات السحب والمشكلات ووضع علامة الاكتمال على المحادثة.',
   'chat.commandAutocomplete.command.debugDescription': 'تحقيق موجّه في السبب الجذري للخلل قبل اقتراح إصلاح.',
   'chat.commandAutocomplete.command.weighDescription': 'موازنة 2-3 أساليب مع المفاضلات وتوصية قبل أن تلتزم بأحدها.',
   'chat.commandAutocomplete.command.exploreDescription': 'تعرّف على قاعدة الشيفرة هذه: جولة عامة في البنية والأجزاء الرئيسية.',
@@ -2737,6 +2744,19 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.placeholder.chat': 'خطّط أو ابنِ أو اسأل. @ للإشارة، $ للمهارات، / للأوامر',
   'chat.chatInput.placeholder.chatCompact': 'خطّط أو ابنِ أو اسأل',
   'chat.chatInput.placeholder.selectSession': 'اختر جلسة أو أنشئ واحدة لبدء المحادثة',
+  'voice.chat.mode': 'محادثة',
+  'voice.chat.starting': 'جارٍ البدء…',
+  'voice.chat.speaking': 'أنت تتحدث',
+  'voice.chat.reading': 'الوكيل يتحدث',
+  'voice.chat.working': 'الوكيل يعمل',
+  'voice.chat.failed': 'خطأ صوتي. أعد المحاولة.',
+  'voice.chat.paused': 'الميكروفون مغلق',
+  'voice.chat.listening': 'أستمع · إرسال تلقائي',
+  'voice.chat.stop': 'إيقاف الوكيل',
+  'voice.chat.mute': 'كتم',
+  'voice.chat.resume': 'استئناف',
+  'voice.chat.end': 'إنهاء',
+  'voice.chat.switchHere': 'تحدث هنا',
   'chat.dictation.start': 'بدء الإملاء',
   'chat.dictation.overlayAria': 'الإملاء',
   'chat.dictation.downloadingModel': 'جارٍ تنزيل نموذج الكلام…',
@@ -3765,6 +3785,24 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.pinned.unpin': 'إلغاء تثبيت الرسالة',
   'chat.workStatus.pinned.reveal': 'الانتقال إلى الرسالة',
   'chat.workStatus.pinned.unpinFailed': 'تعذّر إلغاء تثبيت الرسالة',
+  'chat.workStatus.section.openDecisions': 'القرارات المفتوحة',
+  'chat.workStatus.openDecisions.untitledBlock': 'خيارات في رد',
+  'chat.workStatus.openDecisions.untitledPage': 'صفحة',
+  'chat.workStatus.openDecisions.locating': 'صفحة، جارٍ البحث…',
+  'chat.workStatus.openDecisions.hiddenByRevert': 'مخفية بسبب تراجع',
+  'chat.workStatus.openDecisions.notFound': 'غير موجودة في هذه الجلسة',
+  'chat.workStatus.openDecisions.scanning': 'جارٍ قراءة الرسائل…',
+  'chat.workStatus.openDecisions.rechecking': 'جارٍ التحقق مرة أخرى…',
+  'chat.workStatus.openDecisions.checking': 'لا يزال التحقق من بعض الردود جارياً',
+  'chat.workStatus.openDecisions.unknown': 'تعذّر التحقق من بعض الردود',
+  'chat.workStatus.openDecisions.error': 'تعذّرت قراءة الرسائل',
+  'chat.workStatus.openDecisions.retry': 'إعادة المحاولة',
+  'chat.workStatus.openDecisions.incomplete': 'الرسائل الأقدم لم تُفحص بعد',
+  'chat.workStatus.openDecisions.checkOlder': 'فحص الأقدم',
+  'chat.workStatus.openDecisions.pagesLoading': 'جارٍ تحميل الصفحات المفتوحة',
+  'chat.workStatus.openDecisions.pagesFailed': 'تعذّرت قراءة الصفحات المفتوحة',
+  'chat.workStatus.openDecisions.pagesUnavailable': 'الصفحات غير متاحة هنا',
+  'chat.workStatus.openDecisions.none': 'لا توجد قرارات مفتوحة',
   'chat.workStatus.action.openContext': 'فتح لوحة السياق',
   'chat.workStatus.section.linkedIssues': 'المرتبطة',
   'chat.workStatus.linkedIssues.openOnProvider': 'فتح {reference} على {provider}',
@@ -4111,6 +4149,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n.ar,
   ...sessionCostI18n.ar,
   ...connectionHeartbeatI18n.ar,
+  ...scheduledTaskProjectsI18n.ar,
   ...machineUsageI18n.ar,
   ...openCodeProxyI18n.ar,
   ...workStatusAccountsI18n.ar,
@@ -4119,6 +4158,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n.ar,
   ...consoleBudgetsI18n.ar,
   ...imageToolI18n.ar,
+  ...openCodeVoiceI18n.ar,
   ...sharePagesI18n.ar,
   ...receivedPagesI18n.ar,
   ...accountPagesI18n.ar,

@@ -7,10 +7,9 @@ import { useActiveTurnSpy } from './useActiveTurnSpy';
 import { cancelWhenLayoutSettled, isLayoutAnimating, onLayoutAnimationStart, onWidthDragStart, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 import { createKeyboardFollowGlide, type KeyboardFollowGlide } from '@/components/chat/lib/scroll/keyboardFollowGlide';
 import { createLiveFollow, type LiveFollow } from '@/components/chat/lib/scroll/liveFollow';
+import { holdPosition } from '@/components/chat/lib/scroll/positionHold';
 import { retireScrollContent } from '@/components/chat/lib/scroll/retireScrollContent';
 import {
-    ANCHOR_HOLD_MAX_FRAMES,
-    ANCHOR_HOLD_STABLE_FRAMES,
     highlightLinkedMessage,
     messageFocusTarget,
     unreadStartTarget,
@@ -45,7 +44,7 @@ import {
     type TimelineListMeasurementState,
     type TimelineScrollMode,
 } from '@/components/chat/lib/scroll/timelineScrollAnchoring';
-import { aimWaitingPageReveal, followScrollBehavior, pinEndAtRest } from '@/components/chat/lib/scroll/followScroll';
+import { aimWaitingPageReveal, followScrollBehavior, pinEndAtRest, pinEndOnEntry } from '@/components/chat/lib/scroll/followScroll';
 import {
     isFollowReleaseKey,
     isMiddleButtonPan,
@@ -320,8 +319,14 @@ export const useChatTimelineScroll = ({
         pinEndAtRest(node);
     }, []);
 
-    const scrollToBottomOnSend = React.useCallback(() => {
+    const dropRestore = React.useCallback(() => {
         restoreRef.current?.cancel();
+        const linkRequest = peekMessageFocus(currentSessionIdRef.current, pinned);
+        if (linkRequest) settleMessageFocus(linkRequest);
+    }, [pinned]);
+
+    const scrollToBottomOnSend = React.useCallback(() => {
+        dropRestore();
         lateUnreadRef.current = null;
         liveFollowRef.current?.passSentReply();
         sendGlideUntilRef.current = performance.now() + SEND_GLIDE_WINDOW_MS;
@@ -330,7 +335,7 @@ export const useChatTimelineScroll = ({
             return;
         }
         jumpToEnd('instant', false);
-    }, [followEnd, isLiveFollowActive, jumpToEnd]);
+    }, [dropRestore, followEnd, isLiveFollowActive, jumpToEnd]);
 
     const holdRememberedPosition = React.useCallback(() => {
         clearGoToBottomReasserts();
@@ -350,6 +355,13 @@ export const useChatTimelineScroll = ({
         linkServedRef.current = null;
     }, []);
 
+    const reportMissing = React.useCallback((target: PositionTarget) => {
+        if (target.kind !== 'link') return;
+        settleLinkTarget(target);
+        if (target.request.source === 'guest') goToBottom();
+        else onLinkedMessageMissingRef.current?.();
+    }, [goToBottom, settleLinkTarget]);
+
     const startPositionRestore = React.useCallback((
         target: PositionTarget,
         node: HTMLElement,
@@ -360,65 +372,30 @@ export const useChatTimelineScroll = ({
         if (first === 'missing') return false;
         holdRememberedPosition();
 
-        let frame: number | null = null;
-        let frames = 0;
-        let stable = first === 'aligned' ? 1 : 0;
-        let readyStable = 0;
-        let settled = false;
-        let finished = false;
-        const settle = () => {
-            if (settled) return;
-            settled = true;
-            releaseReveal?.();
-            if (target.kind === 'link') {
+        restoreRef.current?.cancel();
+        const restore = holdPosition({
+            node,
+            messageId: anchor.messageId,
+            first,
+            align: () => messageListRef.current?.alignViewportAnchor(anchor) ?? 'missing',
+            isCurrent: () => scrollRef.current === node,
+            waitForRow: target.kind === 'link',
+            onSettled: () => {
+                releaseReveal?.();
+                if (target.kind !== 'link') return;
                 highlightLinkedMessage(node, anchor.messageId);
                 markMessageFocusShown(target.request);
-            }
-        };
-        const finish = () => {
-            if (finished) return;
-            finished = true;
-            if (frame !== null) window.cancelAnimationFrame(frame);
-            node.removeEventListener('wheel', onInput);
-            node.removeEventListener('touchstart', onInput);
-            node.removeEventListener('pointerdown', onInput);
-            node.removeEventListener('keydown', onInput);
-            if (restoreRef.current === restore) restoreRef.current = null;
-            releaseReveal?.();
-        };
-        const onInput = () => {
-            settleLinkTarget(target);
-            finish();
-        };
-        const restore = { cancel: finish };
-        restoreRef.current?.cancel();
+            },
+            onInput: () => settleLinkTarget(target),
+            onLost: () => reportMissing(target),
+            onFinish: () => {
+                if (restoreRef.current === restore) restoreRef.current = null;
+                releaseReveal?.();
+            },
+        });
         restoreRef.current = restore;
-        node.addEventListener('wheel', onInput, { passive: true });
-        node.addEventListener('touchstart', onInput, { passive: true });
-        node.addEventListener('pointerdown', onInput, { passive: true });
-        node.addEventListener('keydown', onInput);
-
-        const step = () => {
-            frame = null;
-            if (finished || scrollRef.current !== node) {
-                finish();
-                return;
-            }
-            const result = messageListRef.current?.alignViewportAnchor(anchor) ?? 'missing';
-            frames += 1;
-            stable = result === 'aligned' ? stable + 1 : 0;
-            if (stable >= 2) settle();
-            const loading = node.querySelector(`[data-message-id="${CSS.escape(anchor.messageId)}"] [data-chat-quote-pending]`) !== null;
-            readyStable = result === 'aligned' && !loading ? readyStable + 1 : 0;
-            if (result === 'missing' || readyStable >= ANCHOR_HOLD_STABLE_FRAMES || frames >= ANCHOR_HOLD_MAX_FRAMES) {
-                finish();
-                return;
-            }
-            frame = window.requestAnimationFrame(step);
-        };
-        frame = window.requestAnimationFrame(step);
         return true;
-    }, [holdRememberedPosition, messageListRef, settleLinkTarget]);
+    }, [holdRememberedPosition, messageListRef, reportMissing, settleLinkTarget]);
 
     const showTargetFromOlderHistory = React.useCallback((
         target: PositionTarget,
@@ -427,14 +404,9 @@ export const useChatTimelineScroll = ({
     ) => {
         const isLink = target.kind === 'link';
         const guestRequest = isLink && target.request.source === 'guest' ? target.request : null;
-        const reportMissing = () => {
-            settleLinkTarget(target);
-            if (guestRequest) goToBottom();
-            else onLinkedMessageMissingRef.current?.();
-        };
         const loadHistoryUntil = loadHistoryUntilMessageRef.current;
         if (!loadHistoryUntil) {
-            if (isLink) reportMissing();
+            reportMissing(target);
             return;
         }
         if (!isLink && isMobileSurfaceRuntime()) return;
@@ -475,7 +447,7 @@ export const useChatTimelineScroll = ({
                     return;
                 }
                 if (!found) {
-                    if (isLink) reportMissing();
+                    reportMissing(target);
                     releaseReveal?.();
                     return;
                 }
@@ -485,10 +457,11 @@ export const useChatTimelineScroll = ({
                     return;
                 }
                 if (!node || !startPositionRestore(target, node, releaseReveal)) {
+                    reportMissing(target);
                     releaseReveal?.();
                 }
             });
-    }, [goToBottom, settleLinkTarget, startPositionRestore]);
+    }, [reportMissing, settleLinkTarget, startPositionRestore]);
 
     const showPositionTarget = React.useCallback((
         target: PositionTarget,
@@ -875,10 +848,10 @@ export const useChatTimelineScroll = ({
     }, [currentSessionId, currentSessionKey, hideScrollButton, pinned]);
 
     React.useLayoutEffect(() => {
-        if (!currentSessionKey || !scrollNode) return;
+        if (!currentSessionKey || !scrollNode || scrollRef.current !== scrollNode) return;
         const releaseReveal = revealGate?.hold() ?? null;
         const rebuilt = handledEntryRef.current?.key === currentSessionKey && handledEntryRef.current.node.deref() !== scrollNode;
-        if (scrollRef.current === scrollNode && (handledEntryRef.current?.key !== currentSessionKey || rebuilt)) {
+        if (handledEntryRef.current?.key !== currentSessionKey || rebuilt) {
             handledEntryRef.current = { key: currentSessionKey, node: new WeakRef(scrollNode) };
             const linkRequest = peekMessageFocus(currentSessionIdRef.current, pinned);
             if (linkRequest?.messageId === null) goToBottom('instant', { takeViewport: true });
@@ -893,19 +866,15 @@ export const useChatTimelineScroll = ({
                 restoredEntryKeyRef.current = currentSessionKey;
                 return () => releaseReveal?.();
             }
-            if (rebuilt && !target) scrollNode.scrollTop = scrollNode.scrollHeight - scrollNode.clientHeight;
+            if (!target) pinEndOnEntry(scrollNode, liveFollowRef.current);
         }
+        const alreadyPinned = scrollNode.scrollHeight > 0 && !userOwnsScrollRef.current && modeRef.current === 'following-end';
+        if (alreadyPinned) releaseReveal?.();
         const cancelSettle = onNextFrame(() => {
-            if (!userOwnsScrollRef.current && modeRef.current === 'following-end') {
-                const end = scrollNode.scrollHeight - scrollNode.clientHeight;
-                if (end - scrollNode.scrollTop > 1) scrollNode.scrollTop = end;
-            }
-            releaseReveal?.();
+            if (!userOwnsScrollRef.current && modeRef.current === 'following-end') pinEndOnEntry(scrollNode, liveFollowRef.current);
+            if (!alreadyPinned) releaseReveal?.();
         });
-        return () => {
-            cancelSettle();
-            releaseReveal?.();
-        };
+        return () => { cancelSettle(); releaseReveal?.(); };
     }, [currentSessionKey, goToBottom, messageListRef, pinned, revealGate, scrollNode, showPositionTarget]);
 
     React.useEffect(() => {
@@ -930,7 +899,7 @@ export const useChatTimelineScroll = ({
             if (scrollRef.current !== scrollNode || handledEntryRef.current?.key !== currentSessionKey) return;
             const pageId = pendingWaitingPageID();
             if (!takeWaitingPageReveal(currentSessionIdRef.current)) return;
-            restoreRef.current?.cancel();
+            dropRestore();
             jumpToEnd('instant', true);
             revealedPagesRef.current.clear();
             const block = findWaitingPage(scrollNode, pageId);
@@ -944,7 +913,7 @@ export const useChatTimelineScroll = ({
         };
         showRequested();
         return subscribeRequestReveal(showRequested);
-    }, [currentSessionKey, jumpToEnd, pinned, scrollNode]);
+    }, [currentSessionKey, dropRestore, jumpToEnd, pinned, scrollNode]);
 
     React.useEffect(() => {
         if (!scrollNode) return;
@@ -968,6 +937,7 @@ export const useChatTimelineScroll = ({
             onStop: releaseFollowAtStop,
         });
         liveFollowRef.current = follow;
+        if (sessionIsWorkingRef.current && !userOwnsScrollRef.current && modeRef.current === 'following-end') follow.passStop();
         return () => {
             follow.dispose();
             if (liveFollowRef.current === follow) liveFollowRef.current = null;

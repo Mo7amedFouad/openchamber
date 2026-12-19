@@ -37,6 +37,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
@@ -45,6 +46,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -288,6 +290,7 @@ export const dict: LocaleDictionary = {
   ...sessionWarmingI18n.gl,
   ...sessionCostI18n.gl,
   ...connectionHeartbeatI18n.gl,
+  ...scheduledTaskProjectsI18n.gl,
   ...machineUsageI18n.gl,
   ...openCodeProxyI18n.gl,
   ...workStatusAccountsI18n.gl,
@@ -296,6 +299,7 @@ export const dict: LocaleDictionary = {
   ...heapSnapshotI18n.gl,
   ...consoleBudgetsI18n.gl,
   ...imageToolI18n.gl,
+  ...openCodeVoiceI18n.gl,
   ...sharePagesI18n.gl,
   ...receivedPagesI18n.gl,
   ...accountPagesI18n.gl,
@@ -374,6 +378,7 @@ export const dict: LocaleDictionary = {
   "chat.message.context.codeCommentFile": "Comentario sobre {file}",
   "chat.message.context.chatQuote": "Cita dunha mensaxe anterior",
   "chat.message.context.showQuoteSource": "Amosar na mensaxe orixinal",
+  "chat.message.context.jumpToUserMessage": "Ir á mensaxe do usuario",
   "chat.message.context.fileQuote": "Selección de {file}",
   "chat.chatInput.chatQuoteContextRemove": "Quitar as citas do chat",
   "chat.chatInput.contextPreview.edit": "Editar o comentario",
@@ -683,6 +688,8 @@ export const dict: LocaleDictionary = {
   "sessions.scheduledTasks.editor.targetHint": "Agarda na cola de mensaxes ata que a sesión estea inactiva. Os valores predeterminados conservan a selección da sesión de destino.",
   "sessions.scheduledTasks.editor.targetLoadFailed": "Non se puideron cargar as sesións deste proxecto.",
   "sessions.scheduledTasks.editor.targetRetry": "Tentar de novo",
+  "sessions.scheduledTasks.editor.chatsCatalogFailed": "Non se puideron cargar os modelos e axentes de Chats.",
+  "sessions.scheduledTasks.editor.projectRemoved": "Este proxecto eliminouse, así que non se poden cargar os seus modelos nin axentes.",
   "sessions.scheduledTasks.editor.targetRequired": "Selecciona unha sesión de destino.",
   "sessions.scheduledTasks.editor.target.search": "Buscar sesións",
   "sessions.scheduledTasks.editor.target.empty": "Este proxecto non ten sesións.",
@@ -1669,6 +1676,8 @@ export const dict: LocaleDictionary = {
   "walkthrough.export.menuAria": "Exportar o percorrido",
   "walkthrough.blocked.noModel.title": "Non hai ningún modelo pequeno dispoñible",
   "walkthrough.blocked.noModel.description": "Inicia sesión nun provedor de modelos para xerar unha revisión.",
+  "walkthrough.blocked.trustRequired.title": "Precísase confianza no cartafol",
+  "walkthrough.blocked.trustRequired.description": "OpenChamber non pode ler modelos en {directory} ata que confíes na súa configuración. Confía no cartafol e comproba de novo.",
   "walkthrough.blocked.emptyDiff.title": "Nada que revisar",
   "walkthrough.blocked.emptyDiff.description": "Aínda non hai cambios neste ámbito.",
   "walkthrough.blocked.contextTooSmall.title": "Este diff é demasiado grande para o modelo actual",
@@ -2084,6 +2093,19 @@ export const dict: LocaleDictionary = {
   "diffView.reviewDialog.actions.starting": "Iniciando...",
   "diffView.reviewDialog.toast.noSessionDirectory": "O directorio da sesión non está dispoñible",
   "diffView.reviewDialog.toast.startFailed": "Non se puido iniciar o fluxo de revisión",
+  'voice.chat.mode': 'Conversa',
+  'voice.chat.starting': 'Iniciando…',
+  'voice.chat.speaking': 'Estás a falar',
+  'voice.chat.reading': 'O axente fala',
+  'voice.chat.working': 'O axente traballa',
+  'voice.chat.failed': 'Fallou o son. Téntao de novo.',
+  'voice.chat.paused': 'Micro apagado',
+  'voice.chat.listening': 'Escoitando · Envío automático',
+  'voice.chat.stop': 'Deter axente',
+  'voice.chat.mute': 'Silenciar',
+  'voice.chat.resume': 'Retomar',
+  'voice.chat.end': 'Rematar',
+  'voice.chat.switchHere': 'Falar aquí',
   "chat.dictation.start": "Iniciar o ditado",
   "chat.dictation.overlayAria": "Ditado",
   "chat.dictation.downloadingModel": "Descargando o modelo de voz...",
@@ -2665,7 +2687,7 @@ export const dict: LocaleDictionary = {
   "chat.commandAutocomplete.command.scheduleTaskDescription": "Define unha tarefa programada mediante un diálogo guiado.",
   "chat.chatInput.toast.craftGoalFailed": "Non se puido iniciar a creación do Goal",
   "chat.chatInput.toast.scheduleTaskFailed": "Non se puido iniciar a configuración da tarefa programada",
-  "chat.commandAutocomplete.command.catchUpDescription": "Recupera o contexto: que estabas facendo e por onde continuar.",
+  "chat.commandAutocomplete.command.catchUpDescription": "Nun chat novo, revisa o traballo en curso. Nun existente, o axente pode subir cambios, pechar PR e incidencias e marcar o chat como rematado.",
   "chat.commandAutocomplete.command.debugDescription": "Investigación guiada da causa raíz dun erro antes de propoñer unha solución.",
   "chat.commandAutocomplete.command.weighDescription": "Compara 2-3 enfoques coas súas vantaxes e desvantaxes e unha recomendación antes de decidir.",
   "chat.commandAutocomplete.command.btwDescription": "Fai unha pregunta paralela nunha sesión filla temporal sen desviar este chat.",
@@ -3882,6 +3904,24 @@ export const dict: LocaleDictionary = {
   "chat.workStatus.pinned.unpin": "Deixar de fixar",
   "chat.workStatus.pinned.reveal": "Ir á mensaxe",
   "chat.workStatus.pinned.unpinFailed": "Non se puido deixar de fixar a mensaxe",
+  "chat.workStatus.section.openDecisions": "Decisións abertas",
+  "chat.workStatus.openDecisions.untitledBlock": "Opcións nunha resposta",
+  "chat.workStatus.openDecisions.untitledPage": "Páxina",
+  "chat.workStatus.openDecisions.locating": "Páxina, localizando…",
+  "chat.workStatus.openDecisions.hiddenByRevert": "Oculta por unha reversión",
+  "chat.workStatus.openDecisions.notFound": "Non se atopou nesta sesión",
+  "chat.workStatus.openDecisions.scanning": "Lendo mensaxes…",
+  "chat.workStatus.openDecisions.rechecking": "Comprobando de novo…",
+  "chat.workStatus.openDecisions.checking": "Aínda se están comprobando algunhas respostas",
+  "chat.workStatus.openDecisions.unknown": "Non se puido comprobar algunhas respostas",
+  "chat.workStatus.openDecisions.error": "Non se puideron ler as mensaxes",
+  "chat.workStatus.openDecisions.retry": "Tentar de novo",
+  "chat.workStatus.openDecisions.incomplete": "Mensaxes máis antigas aínda sen comprobar",
+  "chat.workStatus.openDecisions.checkOlder": "Comprobar as máis antigas",
+  "chat.workStatus.openDecisions.pagesLoading": "Cargando as páxinas abertas",
+  "chat.workStatus.openDecisions.pagesFailed": "Non se puideron ler as páxinas abertas",
+  "chat.workStatus.openDecisions.pagesUnavailable": "As páxinas non están dispoñibles aquí",
+  "chat.workStatus.openDecisions.none": "Non hai decisións abertas",
   "chat.workStatus.action.openContext": "Abrir o panel de contexto",
   "chat.workStatus.section.linkedIssues": "Vinculados",
   "chat.workStatus.linkedIssues.openOnProvider": "Abrir {reference} en {provider}",

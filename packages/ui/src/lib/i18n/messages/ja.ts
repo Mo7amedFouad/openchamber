@@ -37,6 +37,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
@@ -45,6 +46,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -276,6 +278,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n.ja,
   ...sessionCostI18n.ja,
   ...connectionHeartbeatI18n.ja,
+  ...scheduledTaskProjectsI18n.ja,
   ...machineUsageI18n.ja,
   ...openCodeProxyI18n.ja,
   ...workStatusAccountsI18n.ja,
@@ -284,6 +287,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n.ja,
   ...consoleBudgetsI18n.ja,
   ...imageToolI18n.ja,
+  ...openCodeVoiceI18n.ja,
   ...sharePagesI18n.ja,
   ...receivedPagesI18n.ja,
   ...accountPagesI18n.ja,
@@ -362,6 +366,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.message.context.codeCommentFile': '{file} へのコメント',
   'chat.message.context.chatQuote': '以前のメッセージからの引用',
   'chat.message.context.showQuoteSource': '元のメッセージで表示',
+  'chat.message.context.jumpToUserMessage': 'ユーザーメッセージへ移動',
   'chat.message.context.fileQuote': '{file} からの選択',
   'chat.chatInput.chatQuoteContextRemove': 'チャット引用を削除',
   'chat.chatInput.contextPreview.edit': 'コメントを編集',
@@ -672,6 +677,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.targetHint': 'セッションがアイドルになるまでメッセージキューで待機します。デフォルトを使用すると対象セッションの選択を維持します。',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'このプロジェクトのセッションを読み込めませんでした。',
   'sessions.scheduledTasks.editor.targetRetry': '再試行',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': 'チャットのモデルとエージェントを読み込めませんでした。',
+  'sessions.scheduledTasks.editor.projectRemoved': 'このプロジェクトは削除されたため、モデルとエージェントを読み込めません。',
   'sessions.scheduledTasks.editor.targetRequired': '対象セッションを選択してください。',
   'sessions.scheduledTasks.editor.target.search': 'セッションを検索',
   'sessions.scheduledTasks.editor.target.empty': 'このプロジェクトにはセッションがありません。',
@@ -1674,6 +1681,8 @@ export const dict: Record<I18nKey, string> = {
   'walkthrough.export.menuAria': 'ウォークスルーを書き出す',
   'walkthrough.blocked.noModel.title': '利用できるスモールモデルがありません',
   'walkthrough.blocked.noModel.description': 'レビューを生成するにはモデルプロバイダーにサインインしてください。',
+  'walkthrough.blocked.trustRequired.title': 'フォルダの信頼が必要です',
+  'walkthrough.blocked.trustRequired.description': '{directory} の設定を信頼するまで、OpenChamber はモデルを読み取れません。フォルダを信頼してから再確認してください。',
   'walkthrough.blocked.emptyDiff.title': 'レビュー対象がありません',
   'walkthrough.blocked.emptyDiff.description': 'この範囲にはまだ変更がありません。',
   'walkthrough.blocked.contextTooSmall.title': 'この差分は現在のモデルには大きすぎます',
@@ -2693,7 +2702,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': '対話形式でスケジュールタスクを定義します。',
   'chat.chatInput.toast.craftGoalFailed': 'Goal の作成を開始できませんでした',
   'chat.chatInput.toast.scheduleTaskFailed': 'スケジュールタスクの設定を開始できませんでした',
-  'chat.commandAutocomplete.command.catchUpDescription': 'コンテキストを再確立: 何をしていたか、どこから再開するか。',
+  'chat.commandAutocomplete.command.catchUpDescription': '新規チャットでは作業中のセッションを確認します。既存のチャットではエージェントが変更をプッシュし、PR や Issue を閉じ、チャットを完了にできます。',
   'chat.commandAutocomplete.command.debugDescription': '修正を提案する前に、バグのガイド付き根本原因調査。',
   'chat.commandAutocomplete.command.weighDescription': 'トレードオフと推奨事項を含む2～3のアプローチを比較検討してからコミット。',
   'chat.commandAutocomplete.command.btwDescription': 'このチャットを乱さず、一時的な子セッションで脇の質問をする',
@@ -2870,6 +2879,19 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.placeholder.chat': '計画、構築、質問。@でメンション、$でスキル、/でコマンド',
   'chat.chatInput.placeholder.chatCompact': '計画、構築、質問',
   'chat.chatInput.placeholder.selectSession': 'セッションを選択または作成してチャットを開始',
+  'voice.chat.mode': '音声会話',
+  'voice.chat.starting': '起動中…',
+  'voice.chat.speaking': 'あなたが発話中',
+  'voice.chat.reading': 'エージェントが発話中',
+  'voice.chat.working': 'エージェントが作業中',
+  'voice.chat.failed': '音声エラー。再試行してください。',
+  'voice.chat.paused': 'マイクオフ',
+  'voice.chat.listening': '聞き取り中 · 自動送信',
+  'voice.chat.stop': 'エージェントを停止',
+  'voice.chat.mute': 'ミュート',
+  'voice.chat.resume': '再開',
+  'voice.chat.end': '終了',
+  'voice.chat.switchHere': 'ここで話す',
   'chat.dictation.start': '音声入力を開始',
   'chat.dictation.overlayAria': '音声入力',
   'chat.dictation.downloadingModel': '音声モデルをダウンロード中...',
@@ -3899,6 +3921,24 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.pinned.unpin': 'ピン留めを解除',
   'chat.workStatus.pinned.reveal': 'メッセージへ移動',
   'chat.workStatus.pinned.unpinFailed': 'ピン留めを解除できませんでした',
+  'chat.workStatus.section.openDecisions': '未決定の項目',
+  'chat.workStatus.openDecisions.untitledBlock': '返信内の選択肢',
+  'chat.workStatus.openDecisions.untitledPage': 'ページ',
+  'chat.workStatus.openDecisions.locating': 'ページ、検索中…',
+  'chat.workStatus.openDecisions.hiddenByRevert': '取り消しにより非表示',
+  'chat.workStatus.openDecisions.notFound': 'このセッションで見つかりません',
+  'chat.workStatus.openDecisions.scanning': 'メッセージを読み込み中…',
+  'chat.workStatus.openDecisions.rechecking': '再確認中…',
+  'chat.workStatus.openDecisions.checking': '一部の返信を確認中です',
+  'chat.workStatus.openDecisions.unknown': '一部の返信を確認できませんでした',
+  'chat.workStatus.openDecisions.error': 'メッセージを読み込めませんでした',
+  'chat.workStatus.openDecisions.retry': '再試行',
+  'chat.workStatus.openDecisions.incomplete': '古いメッセージは未確認です',
+  'chat.workStatus.openDecisions.checkOlder': '古いメッセージを確認',
+  'chat.workStatus.openDecisions.pagesLoading': '開いているページを読み込み中',
+  'chat.workStatus.openDecisions.pagesFailed': '開いているページを読み込めませんでした',
+  'chat.workStatus.openDecisions.pagesUnavailable': 'ここではページを利用できません',
+  'chat.workStatus.openDecisions.none': '未決定の項目はありません',
   'chat.workStatus.action.openContext': 'コンテキストパネルを開く',
   'chat.workStatus.section.linkedIssues': 'リンク済み',
   'chat.workStatus.linkedIssues.openOnProvider': '{provider} で {reference} を開く',

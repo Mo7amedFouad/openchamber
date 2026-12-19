@@ -37,6 +37,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
@@ -45,6 +46,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -276,6 +278,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n.ko,
   ...sessionCostI18n.ko,
   ...connectionHeartbeatI18n.ko,
+  ...scheduledTaskProjectsI18n.ko,
   ...machineUsageI18n.ko,
   ...openCodeProxyI18n.ko,
   ...workStatusAccountsI18n.ko,
@@ -284,6 +287,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n.ko,
   ...consoleBudgetsI18n.ko,
   ...imageToolI18n.ko,
+  ...openCodeVoiceI18n.ko,
   ...sharePagesI18n.ko,
   ...receivedPagesI18n.ko,
   ...accountPagesI18n.ko,
@@ -362,6 +366,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.message.context.codeCommentFile': '{file}에 대한 댓글',
   'chat.message.context.chatQuote': '이전 메시지에서 인용',
   'chat.message.context.showQuoteSource': '원본 메시지에서 보기',
+  'chat.message.context.jumpToUserMessage': '사용자 메시지로 이동',
   'chat.message.context.fileQuote': '{file}에서 선택한 부분',
   'chat.chatInput.chatQuoteContextRemove': '채팅 인용 제거',
   'chat.chatInput.contextPreview.edit': '댓글 편집',
@@ -672,6 +677,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.targetHint': '세션이 유휴 상태가 될 때까지 메시지 대기열에서 기다립니다. 기본값을 사용하면 대상 세션의 선택을 유지합니다.',
   'sessions.scheduledTasks.editor.targetLoadFailed': '이 프로젝트의 세션을 불러오지 못했습니다.',
   'sessions.scheduledTasks.editor.targetRetry': '다시 시도',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': '채팅의 모델과 에이전트를 불러오지 못했습니다.',
+  'sessions.scheduledTasks.editor.projectRemoved': '이 프로젝트가 제거되어 모델과 에이전트를 불러올 수 없습니다.',
   'sessions.scheduledTasks.editor.targetRequired': '대상 세션을 선택하세요.',
   'sessions.scheduledTasks.editor.target.search': '세션 검색',
   'sessions.scheduledTasks.editor.target.empty': '이 프로젝트에 세션이 없습니다.',
@@ -1678,6 +1685,8 @@ export const dict: Record<I18nKey, string> = {
   'walkthrough.export.menuAria': '워크스루 내보내기',
   'walkthrough.blocked.noModel.title': '사용할 수 있는 스몰 모델이 없습니다',
   'walkthrough.blocked.noModel.description': '리뷰를 생성하려면 모델 제공자에 로그인하세요.',
+  'walkthrough.blocked.trustRequired.title': '폴더 신뢰 필요',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber는 {directory} 의 구성을 신뢰할 때까지 모델을 읽을 수 없습니다. 폴더를 신뢰한 후 다시 확인하세요.',
   'walkthrough.blocked.emptyDiff.title': '리뷰할 내용이 없습니다',
   'walkthrough.blocked.emptyDiff.description': '이 범위에는 아직 변경 사항이 없습니다.',
   'walkthrough.blocked.contextTooSmall.title': '이 diff는 현재 모델에 너무 큽니다',
@@ -2697,7 +2706,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': '안내형 대화를 통해 예약 작업을 정의합니다.',
   'chat.chatInput.toast.craftGoalFailed': 'Goal 만들기를 시작하지 못했습니다',
   'chat.chatInput.toast.scheduleTaskFailed': '예약 작업 설정을 시작하지 못했습니다',
-  'chat.commandAutocomplete.command.catchUpDescription': '맥락을 다시 파악합니다: 무엇을 하고 있었고 어디서 이어서 할지.',
+  'chat.commandAutocomplete.command.catchUpDescription': '새 채팅에서는 진행 중인 작업을 요약합니다. 기존 채팅에서는 에이전트가 변경 사항을 푸시하고 PR과 이슈를 닫고 채팅을 완료로 표시할 수 있습니다.',
   'chat.commandAutocomplete.command.debugDescription': '수정안을 제시하기 전에 버그의 근본 원인을 단계적으로 조사합니다.',
   'chat.commandAutocomplete.command.weighDescription': '결정하기 전에 2~3가지 접근 방식을 장단점과 함께 비교하고 추천을 제시합니다.',
   'chat.commandAutocomplete.command.btwDescription': '이 채팅을 방해하지 않고 임시 하위 세션에서 별도 질문하기',
@@ -2874,6 +2883,19 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.placeholder.chat': '계획하고, 만들고, 질문하세요. @ 멘션, $ 스킬, / 명령',
   'chat.chatInput.placeholder.chatCompact': '계획하고, 만들고, 질문하세요',
   'chat.chatInput.placeholder.selectSession': '채팅을 시작할 세션을 선택하거나 새로 만드세요',
+  'voice.chat.mode': '음성 대화',
+  'voice.chat.starting': '시작 중…',
+  'voice.chat.speaking': '말씀 중',
+  'voice.chat.reading': '에이전트가 말하는 중',
+  'voice.chat.working': '에이전트 작업 중',
+  'voice.chat.failed': '음성 오류입니다. 다시 시도하세요.',
+  'voice.chat.paused': '마이크 꺼짐',
+  'voice.chat.listening': '듣는 중 · 자동 전송',
+  'voice.chat.stop': '에이전트 중지',
+  'voice.chat.mute': '음소거',
+  'voice.chat.resume': '계속',
+  'voice.chat.end': '종료',
+  'voice.chat.switchHere': '여기서 대화',
   'chat.dictation.start': '받아쓰기 시작',
   'chat.dictation.overlayAria': '받아쓰기',
   'chat.dictation.downloadingModel': '음성 모델 다운로드 중...',
@@ -3899,6 +3921,24 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.pinned.unpin': '고정 해제',
   'chat.workStatus.pinned.reveal': '메시지로 이동',
   'chat.workStatus.pinned.unpinFailed': '고정을 해제하지 못했습니다',
+  'chat.workStatus.section.openDecisions': '열린 결정',
+  'chat.workStatus.openDecisions.untitledBlock': '답변 속 선택지',
+  'chat.workStatus.openDecisions.untitledPage': '페이지',
+  'chat.workStatus.openDecisions.locating': '페이지, 찾는 중…',
+  'chat.workStatus.openDecisions.hiddenByRevert': '되돌리기로 숨겨짐',
+  'chat.workStatus.openDecisions.notFound': '이 세션에서 찾을 수 없음',
+  'chat.workStatus.openDecisions.scanning': '메시지를 읽는 중…',
+  'chat.workStatus.openDecisions.rechecking': '다시 확인하는 중…',
+  'chat.workStatus.openDecisions.checking': '일부 답변을 아직 확인하는 중',
+  'chat.workStatus.openDecisions.unknown': '일부 답변을 확인하지 못했습니다',
+  'chat.workStatus.openDecisions.error': '메시지를 읽지 못했습니다',
+  'chat.workStatus.openDecisions.retry': '다시 시도',
+  'chat.workStatus.openDecisions.incomplete': '이전 메시지를 아직 확인하지 않았습니다',
+  'chat.workStatus.openDecisions.checkOlder': '이전 항목 확인',
+  'chat.workStatus.openDecisions.pagesLoading': '열린 페이지를 불러오는 중',
+  'chat.workStatus.openDecisions.pagesFailed': '열린 페이지를 읽지 못했습니다',
+  'chat.workStatus.openDecisions.pagesUnavailable': '여기서는 페이지를 사용할 수 없습니다',
+  'chat.workStatus.openDecisions.none': '열린 결정 없음',
   'chat.workStatus.action.openContext': '컨텍스트 패널 열기',
   'chat.workStatus.section.linkedIssues': '연결됨',
   'chat.workStatus.linkedIssues.openOnProvider': '{provider}에서 {reference} 열기',

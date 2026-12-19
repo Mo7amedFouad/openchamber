@@ -37,6 +37,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
@@ -45,6 +46,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -276,6 +278,7 @@ export const dict: LocaleDictionary = {
   ...sessionWarmingI18n.nl,
   ...sessionCostI18n.nl,
   ...connectionHeartbeatI18n.nl,
+  ...scheduledTaskProjectsI18n.nl,
   ...machineUsageI18n.nl,
   ...openCodeProxyI18n.nl,
   ...workStatusAccountsI18n.nl,
@@ -284,6 +287,7 @@ export const dict: LocaleDictionary = {
   ...heapSnapshotI18n.nl,
   ...consoleBudgetsI18n.nl,
   ...imageToolI18n.nl,
+  ...openCodeVoiceI18n.nl,
   ...sharePagesI18n.nl,
   ...receivedPagesI18n.nl,
   ...accountPagesI18n.nl,
@@ -362,6 +366,7 @@ export const dict: LocaleDictionary = {
   'chat.message.context.codeCommentFile': 'Opmerking bij {file}',
   'chat.message.context.chatQuote': 'Geciteerd uit een eerder bericht',
   'chat.message.context.showQuoteSource': 'Tonen in het oorspronkelijke bericht',
+  'chat.message.context.jumpToUserMessage': 'Ga naar het bericht van de gebruiker',
   'chat.message.context.fileQuote': 'Selectie uit {file}',
   'chat.chatInput.chatQuoteContextRemove': 'Chatcitaties verwijderen',
   'chat.chatInput.contextPreview.edit': 'Reactie bewerken',
@@ -672,6 +677,8 @@ export const dict: LocaleDictionary = {
   'sessions.scheduledTasks.editor.targetHint': 'Wacht in de berichtenwachtrij tot de sessie niet actief is. Standaardwaarden behouden de selectie van de doelsessie.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'Kan de sessies van dit project niet laden.',
   'sessions.scheduledTasks.editor.targetRetry': 'Opnieuw proberen',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': 'Kan de modellen en agents voor Gesprekken niet laden.',
+  'sessions.scheduledTasks.editor.projectRemoved': 'Dit project is verwijderd, dus de modellen en agents ervan kunnen niet worden geladen.',
   'sessions.scheduledTasks.editor.targetRequired': 'Selecteer een doelsessie.',
   'sessions.scheduledTasks.editor.target.search': 'Sessies zoeken',
   'sessions.scheduledTasks.editor.target.empty': 'Dit project heeft geen sessies.',
@@ -1673,6 +1680,8 @@ export const dict: LocaleDictionary = {
   'walkthrough.export.menuAria': 'Rondleiding exporteren',
   'walkthrough.blocked.noModel.title': 'Geen klein model beschikbaar',
   'walkthrough.blocked.noModel.description': 'Meld u aan bij een modelprovider om een beoordeling te genereren.',
+  'walkthrough.blocked.trustRequired.title': 'Mapvertrouwen vereist',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber kan geen modellen lezen in {directory} totdat u de configuratie vertrouwt. Vertrouw de map en probeer het opnieuw.',
   'walkthrough.blocked.emptyDiff.title': 'Niets te beoordelen',
   'walkthrough.blocked.emptyDiff.description': 'Er zijn in dit bereik nog geen wijzigingen.',
   'walkthrough.blocked.contextTooSmall.title': 'Deze diff is te groot voor het huidige model',
@@ -2698,7 +2707,7 @@ export const dict: LocaleDictionary = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'Definieer een geplande taak via een begeleid gesprek.',
   'chat.chatInput.toast.craftGoalFailed': 'Kan het opstellen van de goal niet starten',
   'chat.chatInput.toast.scheduleTaskFailed': 'Kan het instellen van de geplande taak niet starten',
-  'chat.commandAutocomplete.command.catchUpDescription': 'Herstel de context: waar u mee bezig was en waar u verdergaat.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'Bekijk lopend werk in een nieuwe chat. In een bestaande chat kan de agent wijzigingen pushen, PR’s en issues sluiten en de chat als klaar markeren.',
   'chat.commandAutocomplete.command.debugDescription': 'Begeleid onderzoek naar de hoofdoorzaak van een bug, vóór het voorstellen van een oplossing.',
   'chat.commandAutocomplete.command.weighDescription': 'Weeg 2-3 aanpakken met afwegingen en een aanbeveling af voordat u commit.',
   'chat.commandAutocomplete.command.exploreDescription': 'Krijg greep op deze codebase: een rondleiding op hoog niveau door de architectuur en de belangrijkste onderdelen.',
@@ -2875,6 +2884,19 @@ export const dict: LocaleDictionary = {
   'chat.chatInput.placeholder.chat': 'Plan, bouw of vraag. @ om te vermelden, $ voor skills, / voor opdrachten',
   'chat.chatInput.placeholder.chatCompact': 'Plan, bouw of vraag',
   'chat.chatInput.placeholder.selectSession': 'Selecteer of maak een sessie om te beginnen met chatten',
+  'voice.chat.mode': 'Gesprek',
+  'voice.chat.starting': 'Starten…',
+  'voice.chat.speaking': 'Je spreekt',
+  'voice.chat.reading': 'Agent spreekt',
+  'voice.chat.working': 'Agent werkt',
+  'voice.chat.failed': 'Audiofout. Probeer opnieuw.',
+  'voice.chat.paused': 'Microfoon uit',
+  'voice.chat.listening': 'Luistert · Automatisch sturen',
+  'voice.chat.stop': 'Agent stoppen',
+  'voice.chat.mute': 'Dempen',
+  'voice.chat.resume': 'Hervatten',
+  'voice.chat.end': 'Einde',
+  'voice.chat.switchHere': 'Hier praten',
   'chat.dictation.start': 'Dictaat starten',
   'chat.dictation.overlayAria': 'Dictaat',
   'chat.dictation.downloadingModel': 'Spraakmodel downloaden...',
@@ -3900,6 +3922,24 @@ export const dict: LocaleDictionary = {
   'chat.workStatus.pinned.unpin': 'Vastzetting opheffen',
   'chat.workStatus.pinned.reveal': 'Naar het bericht',
   'chat.workStatus.pinned.unpinFailed': 'Kan de vastzetting niet opheffen',
+  'chat.workStatus.section.openDecisions': 'Openstaande beslissingen',
+  'chat.workStatus.openDecisions.untitledBlock': 'Keuzes in een antwoord',
+  'chat.workStatus.openDecisions.untitledPage': 'Pagina',
+  'chat.workStatus.openDecisions.locating': 'Pagina, wordt gezocht…',
+  'chat.workStatus.openDecisions.hiddenByRevert': 'Verborgen door een terugdraaiing',
+  'chat.workStatus.openDecisions.notFound': 'Niet gevonden in deze sessie',
+  'chat.workStatus.openDecisions.scanning': 'Berichten worden gelezen…',
+  'chat.workStatus.openDecisions.rechecking': 'Opnieuw controleren…',
+  'chat.workStatus.openDecisions.checking': 'Sommige antwoorden worden nog gecontroleerd',
+  'chat.workStatus.openDecisions.unknown': 'Sommige antwoorden konden niet worden gecontroleerd',
+  'chat.workStatus.openDecisions.error': 'De berichten konden niet worden gelezen',
+  'chat.workStatus.openDecisions.retry': 'Opnieuw proberen',
+  'chat.workStatus.openDecisions.incomplete': 'Oudere berichten nog niet gecontroleerd',
+  'chat.workStatus.openDecisions.checkOlder': 'Oudere controleren',
+  'chat.workStatus.openDecisions.pagesLoading': 'Openstaande pagina’s worden geladen',
+  'chat.workStatus.openDecisions.pagesFailed': 'De openstaande pagina’s konden niet worden gelezen',
+  'chat.workStatus.openDecisions.pagesUnavailable': 'Pagina’s zijn hier niet beschikbaar',
+  'chat.workStatus.openDecisions.none': 'Geen openstaande beslissingen',
   'chat.workStatus.action.openContext': 'Contextpaneel openen',
   'chat.workStatus.section.linkedIssues': 'Gekoppeld',
   'chat.workStatus.linkedIssues.openOnProvider': '{reference} openen op {provider}',

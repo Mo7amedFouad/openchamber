@@ -36,6 +36,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
@@ -44,6 +45,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -275,6 +277,7 @@ export const dict = {
   ...sessionWarmingI18n.de,
   ...sessionCostI18n.de,
   ...connectionHeartbeatI18n.de,
+  ...scheduledTaskProjectsI18n.de,
   ...machineUsageI18n.de,
   ...openCodeProxyI18n.de,
   ...workStatusAccountsI18n.de,
@@ -283,6 +286,7 @@ export const dict = {
   ...heapSnapshotI18n.de,
   ...consoleBudgetsI18n.de,
   ...imageToolI18n.de,
+  ...openCodeVoiceI18n.de,
   ...sharePagesI18n.de,
   ...receivedPagesI18n.de,
   ...accountPagesI18n.de,
@@ -622,6 +626,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.targetHint': 'Wartet in der Nachrichtenwarteschlange, bis die Sitzung inaktiv ist. Standardwerte beibehalten übernimmt die Auswahl der Zielsitzung.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'Die Sitzungen dieses Projekts konnten nicht geladen werden.',
   'sessions.scheduledTasks.editor.targetRetry': 'Erneut versuchen',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': 'Die Modelle und Agenten für Chats konnten nicht geladen werden.',
+  'sessions.scheduledTasks.editor.projectRemoved': 'Dieses Projekt wurde entfernt, daher können seine Modelle und Agenten nicht geladen werden.',
   'sessions.scheduledTasks.editor.targetRequired': 'Wählen Sie eine Zielsitzung.',
   'sessions.scheduledTasks.editor.target.search': 'Sitzungen suchen',
   'sessions.scheduledTasks.editor.target.empty': 'Dieses Projekt hat keine Sitzungen.',
@@ -2425,7 +2431,7 @@ export const dict = {
   'chat.commandAutocomplete.command.featurePlanDescription': 'Starte eine geführte, hin und her gehende Planungssitzung für eine neue Funktion.',
   'chat.commandAutocomplete.command.craftGoalDescription': 'Verwandelt eine Idee oder Aufgabe in ein klares, überprüfbares Ziel.',
   'chat.chatInput.toast.craftGoalFailed': 'Fehler beim Starten der Ziel-Erstellung',
-  'chat.commandAutocomplete.command.catchUpDescription': 'Kontext wiederherstellen: Was du getan hast und wo du weitermachen sollst.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'Im neuen Chat laufende Arbeit anzeigen. Im bestehenden Chat kann der Agent Änderungen pushen, PRs und Issues schließen und den Chat als erledigt markieren.',
   'chat.commandAutocomplete.command.debugDescription': 'Geführte Ursachenforschung für einen Fehler, bevor eine Lösung vorgeschlagen wird.',
   'chat.commandAutocomplete.command.weighDescription': 'Zwei bis drei Ansätze mit Kompromissen und einer Empfehlung bewerten, bevor du dich entscheidest.',
   'chat.commandAutocomplete.command.btwDescription': 'Stelle eine Neben-Frage in einer temporären Kind-Sitzung, ohne diesen Chat zu unterbrechen.',
@@ -2587,6 +2593,19 @@ export const dict = {
   'chat.chatInput.placeholder.chat': 'Planen, bauen oder fragen. @ zum Erwähnen, $ für Fähigkeiten, / für Befehle',
   'chat.chatInput.placeholder.chatCompact': 'Planen, bauen oder fragen',
   'chat.chatInput.placeholder.selectSession': 'Sitzung auswählen oder erstellen, um zu chatten',
+  'voice.chat.mode': 'Gespräch',
+  'voice.chat.starting': 'Startet…',
+  'voice.chat.speaking': 'Du sprichst',
+  'voice.chat.reading': 'Agent spricht',
+  'voice.chat.working': 'Agent arbeitet',
+  'voice.chat.failed': 'Audiofehler. Erneut versuchen.',
+  'voice.chat.paused': 'Mikro aus',
+  'voice.chat.listening': 'Höre zu · Auto-Versand',
+  'voice.chat.stop': 'Agent stoppen',
+  'voice.chat.mute': 'Stumm',
+  'voice.chat.resume': 'Fortsetzen',
+  'voice.chat.end': 'Beenden',
+  'voice.chat.switchHere': 'Hier sprechen',
   'chat.dictation.start': 'Dictation starten',
   'chat.dictation.overlayAria': 'Dictation',
   'chat.dictation.downloadingModel': 'Sprachmodell wird heruntergeladen...',
@@ -3521,6 +3540,7 @@ export const dict = {
   'chat.message.context.codeCommentFile': 'Kommentar zu {file}',
   'chat.message.context.chatQuote': 'Zitat aus einer früheren Nachricht',
   'chat.message.context.showQuoteSource': 'In der ursprünglichen Nachricht zeigen',
+  'chat.message.context.jumpToUserMessage': 'Zur Benutzernachricht springen',
   'chat.message.context.fileQuote': 'Auswahl aus {file}',
   'chat.chatInput.chatQuoteContextRemove': 'Chat-Zitate entfernen',
   'chat.chatInput.contextPreview.edit': 'Kommentar bearbeiten',
@@ -3739,6 +3759,8 @@ export const dict = {
   'walkthrough.export.menuAria': 'Walkthrough exportieren',
   'walkthrough.blocked.noModel.title': 'Kein Modell ausgewählt',
   'walkthrough.blocked.noModel.description': 'Wählen Sie zuerst ein Modell aus.',
+  'walkthrough.blocked.trustRequired.title': 'Vertrauen in den Ordner erforderlich',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber kann in {directory} keine Modelle lesen, solange Sie dessen Konfiguration nicht vertrauen. Vertrauen Sie dem Ordner, und prüfen Sie dann erneut.',
   'walkthrough.blocked.emptyDiff.title': 'Kein Diff vorhanden',
   'walkthrough.blocked.emptyDiff.description': 'Es gibt keine Änderungen, die zusammengefasst werden können.',
   'walkthrough.blocked.contextTooSmall.title': 'Kontext zu klein',
@@ -3897,6 +3919,24 @@ export const dict = {
   'chat.workStatus.pinned.unpin': 'Nachricht lösen',
   'chat.workStatus.pinned.reveal': 'Zur Nachricht',
   'chat.workStatus.pinned.unpinFailed': 'Nachricht konnte nicht gelöst werden',
+  'chat.workStatus.section.openDecisions': 'Offene Entscheidungen',
+  'chat.workStatus.openDecisions.untitledBlock': 'Auswahl in einer Antwort',
+  'chat.workStatus.openDecisions.untitledPage': 'Seite',
+  'chat.workStatus.openDecisions.locating': 'Seite, wird gesucht…',
+  'chat.workStatus.openDecisions.hiddenByRevert': 'Durch ein Zurücksetzen ausgeblendet',
+  'chat.workStatus.openDecisions.notFound': 'In dieser Sitzung nicht gefunden',
+  'chat.workStatus.openDecisions.scanning': 'Nachrichten werden gelesen…',
+  'chat.workStatus.openDecisions.rechecking': 'Wird erneut geprüft…',
+  'chat.workStatus.openDecisions.checking': 'Einige Antworten werden noch geprüft',
+  'chat.workStatus.openDecisions.unknown': 'Einige Antworten konnten nicht geprüft werden',
+  'chat.workStatus.openDecisions.error': 'Die Nachrichten konnten nicht gelesen werden',
+  'chat.workStatus.openDecisions.retry': 'Erneut versuchen',
+  'chat.workStatus.openDecisions.incomplete': 'Ältere Nachrichten noch nicht geprüft',
+  'chat.workStatus.openDecisions.checkOlder': 'Ältere prüfen',
+  'chat.workStatus.openDecisions.pagesLoading': 'Offene Seiten werden geladen',
+  'chat.workStatus.openDecisions.pagesFailed': 'Die offenen Seiten konnten nicht gelesen werden',
+  'chat.workStatus.openDecisions.pagesUnavailable': 'Seiten sind hier nicht verfügbar',
+  'chat.workStatus.openDecisions.none': 'Keine offenen Entscheidungen',
   'chat.workStatus.action.openContext': 'Kontextpanel öffnen',
   'chat.workStatus.section.linkedIssues': 'Verknüpft',
   'chat.workStatus.linkedIssues.openOnProvider': '{reference} auf {provider} öffnen',

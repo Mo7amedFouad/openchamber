@@ -83,6 +83,20 @@ if (Number.isFinite(macosMajor) && macosMajor > 0) {
 }
 
 const acrylicWorkspace = process.platform === 'win32' && readArgValue('--openchamber-acrylic') === '1';
+const initialTransparency = readArgValue('--openchamber-window-transparency');
+const transparencyChannel = 'openchamber:window-transparency';
+let transparentWorkspace = initialTransparency !== '0';
+const hasBackdrop = process.isMainFrame && !!initialTransparency && location.protocol !== 'data:' && location.pathname !== '/__splash';
+if (hasBackdrop) {
+  const apply = (enabled) => {
+    if (typeof enabled !== 'boolean' || transparentWorkspace === enabled) return;
+    transparentWorkspace = enabled;
+    window.dispatchEvent(new Event(transparencyChannel));
+  };
+  ipcRenderer.on(transparencyChannel, (_, enabled) => apply(enabled));
+  // Launch arguments survive reloads, including changes made in another window.
+  ipcRenderer.invoke(transparencyChannel).then(apply).catch(() => {});
+}
 contextBridge.exposeInMainWorld('__OPENCHAMBER_ELECTRON__', {
   runtime: 'electron',
   arch: process.arch,
@@ -90,24 +104,23 @@ contextBridge.exposeInMainWorld('__OPENCHAMBER_ELECTRON__', {
   nativeFrame,
   transparentWindow,
   acrylic: acrylicWorkspace,
+  ...(hasBackdrop && { windowTransparency: () => transparentWorkspace }),
+  ...(hasBackdrop && isLocalPage && { setWindowTransparency: enabled => ipcRenderer.invoke(transparencyChannel, enabled) }),
 });
 
 contextBridge.exposeInMainWorld('__OPENCHAMBER_PLATFORM__', process.platform);
 
-if ((process.platform === 'darwin' || acrylicWorkspace) && process.isMainFrame && isLocalPage) {
+if (process.platform === 'darwin' && process.isMainFrame && isLocalPage) {
   window.addEventListener('DOMContentLoaded', () => {
     const root = document.documentElement;
     const reduced = matchMedia('(prefers-reduced-transparency: reduce)');
-    const selector = acrylicWorkspace ? '.oc-chat-frame' : '.oc-chat-frame, [data-context-zone] > [data-zone-card]';
+    const selector = '.oc-chat-frame, [data-context-zone] > [data-zone-card]';
     let active = false;
     let timer;
     let cards = [];
-    let sidebarScrolling = false;
-    let scrollTarget;
     const send = layout => ipcRenderer.send('openchamber:backdrop-layout', layout);
     const measure = () => {
-      if (sidebarScrolling || reduced.matches || !root.classList.contains('oc-glass-workspace') ||
-          (acrylicWorkspace && matchMedia('(forced-colors: active)').matches)) return;
+      if (reduced.matches || !root.classList.contains('oc-glass-workspace')) return;
       const layout = [innerWidth, innerHeight];
       for (const card of cards) {
         if (!card.isConnected || card.parentElement.dataset.contextPanelOpen === 'false') continue;
@@ -133,16 +146,6 @@ if ((process.platform === 'darwin' || acrylicWorkspace) && process.isMainFrame &
     };
     const sizes = new ResizeObserver(changed);
     const slots = new MutationObserver(changed);
-    const watchOtherSurface = () => {
-      scrollTarget?.removeEventListener('scroll', switchSurface, true);
-      scrollTarget = sidebarScrolling ? cards[0] : document.querySelector('[data-left-sidebar]');
-      scrollTarget?.addEventListener('scroll', switchSurface, { capture: true, passive: true, once: true });
-    };
-    function switchSurface() {
-      sidebarScrolling = !sidebarScrolling;
-      watchOtherSurface();
-      changed();
-    }
     const bind = () => {
       sizes.disconnect();
       slots.disconnect();
@@ -163,7 +166,6 @@ if ((process.platform === 'darwin' || acrylicWorkspace) && process.isMainFrame &
           structure.observe(workspace, { childList: true });
         }
       }
-      if (acrylicWorkspace) watchOtherSurface();
       changed();
     };
     const structure = new MutationObserver(bind);
@@ -175,7 +177,6 @@ if ((process.platform === 'darwin' || acrylicWorkspace) && process.isMainFrame &
       document.addEventListener(event, cardFade, true);
     }
     reduced.addEventListener('change', bind);
-    if (acrylicWorkspace) matchMedia('(forced-colors: active)').addEventListener('change', bind);
     window.addEventListener('resize', changed);
     bind();
   }, { once: true });

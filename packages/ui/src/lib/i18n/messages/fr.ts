@@ -37,6 +37,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
@@ -45,6 +46,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -276,6 +278,7 @@ export const dict: LocaleDictionary = {
   ...sessionWarmingI18n.fr,
   ...sessionCostI18n.fr,
   ...connectionHeartbeatI18n.fr,
+  ...scheduledTaskProjectsI18n.fr,
   ...machineUsageI18n.fr,
   ...openCodeProxyI18n.fr,
   ...workStatusAccountsI18n.fr,
@@ -284,6 +287,7 @@ export const dict: LocaleDictionary = {
   ...heapSnapshotI18n.fr,
   ...consoleBudgetsI18n.fr,
   ...imageToolI18n.fr,
+  ...openCodeVoiceI18n.fr,
   ...sharePagesI18n.fr,
   ...receivedPagesI18n.fr,
   ...accountPagesI18n.fr,
@@ -362,6 +366,7 @@ export const dict: LocaleDictionary = {
   'chat.message.context.codeCommentFile': 'Commentaire sur {file}',
   'chat.message.context.chatQuote': 'Citation d’un message précédent',
   'chat.message.context.showQuoteSource': 'Afficher dans le message original',
+  'chat.message.context.jumpToUserMessage': 'Aller au message utilisateur',
   'chat.message.context.fileQuote': 'Sélection de {file}',
   'chat.chatInput.chatQuoteContextRemove': 'Supprimer les citations du chat',
   'chat.chatInput.contextPreview.edit': 'Modifier le commentaire',
@@ -510,6 +515,8 @@ export const dict: LocaleDictionary = {
   'sessions.scheduledTasks.editor.targetHint': 'Attend dans la file de messages que la session soit inactive. Les valeurs par défaut conservent la sélection de la session cible.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'Impossible de charger les sessions de ce projet.',
   'sessions.scheduledTasks.editor.targetRetry': 'Réessayer',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': 'Impossible de charger les modèles et agents des Discussions.',
+  'sessions.scheduledTasks.editor.projectRemoved': 'Ce projet a été supprimé, ses modèles et agents ne peuvent donc pas être chargés.',
   'sessions.scheduledTasks.editor.targetRequired': 'Sélectionnez une session cible.',
   'sessions.scheduledTasks.editor.target.search': 'Rechercher des sessions',
   'sessions.scheduledTasks.editor.target.empty': 'Ce projet n\'a aucune session.',
@@ -1496,6 +1503,8 @@ export const dict: LocaleDictionary = {
   'walkthrough.export.menuAria': 'Exporter le parcours',
   'walkthrough.blocked.noModel.title': 'Aucun petit modèle disponible',
   'walkthrough.blocked.noModel.description': 'Connectez-vous à un fournisseur de modèles pour générer une revue.',
+  'walkthrough.blocked.trustRequired.title': 'Confiance du dossier requise',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber ne peut pas lire les modèles dans {directory} tant que vous ne faites pas confiance à sa configuration. Faites confiance au dossier, puis vérifiez à nouveau.',
   'walkthrough.blocked.emptyDiff.title': 'Rien à examiner',
   'walkthrough.blocked.emptyDiff.description': 'Il n’y a encore aucune modification dans cette portée.',
   'walkthrough.blocked.contextTooSmall.title': 'Ce diff est trop volumineux pour le modèle actuel',
@@ -2576,6 +2585,19 @@ export const dict: LocaleDictionary = {
   'chat.chatInput.placeholder.chat': 'Planifiez, construisez ou demandez. @ pour mentionner, $ pour les skills, / pour les commandes',
   'chat.chatInput.placeholder.chatCompact': 'Planifiez, construisez ou demandez',
   'chat.chatInput.placeholder.selectSession': 'Sélectionnez ou créez une session pour commencer à discuter',
+  'voice.chat.mode': 'Conversation vocale',
+  'voice.chat.starting': 'Démarrage…',
+  'voice.chat.speaking': 'Vous parlez',
+  'voice.chat.reading': 'L’agent parle',
+  'voice.chat.working': 'L’agent travaille',
+  'voice.chat.failed': 'Erreur audio. Réessayez.',
+  'voice.chat.paused': 'Micro coupé',
+  'voice.chat.listening': 'Écoute · Envoi auto',
+  'voice.chat.stop': 'Arrêter l’agent',
+  'voice.chat.mute': 'Couper',
+  'voice.chat.resume': 'Reprendre',
+  'voice.chat.end': 'Terminer',
+  'voice.chat.switchHere': 'Parler ici',
   'chat.dictation.start': 'Démarrer la dictée',
   'chat.dictation.overlayAria': 'Dictée',
   'chat.dictation.downloadingModel': 'Téléchargement du modèle vocal...',
@@ -3748,7 +3770,7 @@ export const dict: LocaleDictionary = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'Définir une tâche planifiée via un dialogue guidé.',
   'chat.chatInput.toast.craftGoalFailed': 'Impossible de démarrer la création du Goal',
   'chat.chatInput.toast.scheduleTaskFailed': 'Impossible de démarrer la configuration de la tâche planifiée',
-  'chat.commandAutocomplete.command.catchUpDescription': 'Rétablir le contexte : ce que vous faisiez et où reprendre.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'Nouveau chat : voir le travail en cours. Chat existant : l’agent peut pousser des changements, fermer des PR et des tickets et marquer le chat comme terminé.',
   'chat.commandAutocomplete.command.debugDescription': 'Investigation guidée de la cause racine d’un bug avant de proposer une correction.',
   'chat.commandAutocomplete.command.weighDescription': 'Comparer 2 à 3 approches avec compromis et recommandation avant de vous engager.',
   'chat.commandAutocomplete.command.btwDescription': 'Posez une question annexe dans une session enfant temporaire sans interrompre cette conversation.',
@@ -3899,6 +3921,24 @@ export const dict: LocaleDictionary = {
   'chat.workStatus.pinned.unpin': 'Détacher le message',
   'chat.workStatus.pinned.reveal': 'Aller au message',
   'chat.workStatus.pinned.unpinFailed': 'Impossible de détacher le message',
+  'chat.workStatus.section.openDecisions': 'Décisions en attente',
+  'chat.workStatus.openDecisions.untitledBlock': 'Choix dans une réponse',
+  'chat.workStatus.openDecisions.untitledPage': 'Page',
+  'chat.workStatus.openDecisions.locating': 'Page, recherche en cours…',
+  'chat.workStatus.openDecisions.hiddenByRevert': 'Masquée par une annulation',
+  'chat.workStatus.openDecisions.notFound': 'Introuvable dans cette session',
+  'chat.workStatus.openDecisions.scanning': 'Lecture des messages…',
+  'chat.workStatus.openDecisions.rechecking': 'Nouvelle vérification…',
+  'chat.workStatus.openDecisions.checking': 'Vérification de certaines réponses en cours',
+  'chat.workStatus.openDecisions.unknown': 'Certaines réponses n’ont pas pu être vérifiées',
+  'chat.workStatus.openDecisions.error': 'Impossible de lire les messages',
+  'chat.workStatus.openDecisions.retry': 'Réessayer',
+  'chat.workStatus.openDecisions.incomplete': 'Messages plus anciens pas encore vérifiés',
+  'chat.workStatus.openDecisions.checkOlder': 'Vérifier les plus anciens',
+  'chat.workStatus.openDecisions.pagesLoading': 'Chargement des pages ouvertes',
+  'chat.workStatus.openDecisions.pagesFailed': 'Impossible de lire les pages ouvertes',
+  'chat.workStatus.openDecisions.pagesUnavailable': 'Les pages ne sont pas disponibles ici',
+  'chat.workStatus.openDecisions.none': 'Aucune décision en attente',
   'chat.workStatus.action.openContext': 'Ouvrir le panneau de contexte',
   'chat.workStatus.section.linkedIssues': 'Liés',
   'chat.workStatus.linkedIssues.openOnProvider': 'Ouvrir {reference} sur {provider}',

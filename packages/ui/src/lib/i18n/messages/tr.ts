@@ -36,6 +36,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
@@ -44,6 +45,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -214,6 +216,7 @@ export const dict = {
   ...sessionWarmingI18n.tr,
   ...sessionCostI18n.tr,
   ...connectionHeartbeatI18n.tr,
+  ...scheduledTaskProjectsI18n.tr,
   ...machineUsageI18n.tr,
   ...openCodeProxyI18n.tr,
   ...workStatusAccountsI18n.tr,
@@ -222,6 +225,7 @@ export const dict = {
   ...heapSnapshotI18n.tr,
   ...consoleBudgetsI18n.tr,
   ...imageToolI18n.tr,
+  ...openCodeVoiceI18n.tr,
   ...sharePagesI18n.tr,
   ...receivedPagesI18n.tr,
   ...accountPagesI18n.tr,
@@ -595,6 +599,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.targetHint': 'Oturum boşta olana kadar ileti kuyruğunda bekler. Varsayılanlar hedef oturumun seçimini korur.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'Bu projenin oturumları yüklenemedi.',
   'sessions.scheduledTasks.editor.targetRetry': 'Tekrar dene',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': "Sohbetler için modeller ve agent'lar yüklenemedi.",
+  'sessions.scheduledTasks.editor.projectRemoved': "Bu proje kaldırıldığı için modelleri ve agent'ları yüklenemiyor.",
   'sessions.scheduledTasks.editor.targetRequired': 'Bir hedef oturum seçin.',
   'sessions.scheduledTasks.editor.target.search': 'Oturum ara',
   'sessions.scheduledTasks.editor.target.empty': 'Bu projede oturum yok.',
@@ -1551,6 +1557,8 @@ export const dict = {
   'walkthrough.export.menuAria': 'İnceleme turunu dışa aktar',
   'walkthrough.blocked.noModel.title': 'Kullanılabilir küçük model yok',
   'walkthrough.blocked.noModel.description': 'Bir inceleme oluşturmak için bir model provider\'ına giriş yap.',
+  'walkthrough.blocked.trustRequired.title': 'Klasör güveni gerekli',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber, {directory} yapılandırmasına güvenene kadar modelleri okuyamaz. Klasöre güvenin ve tekrar kontrol edin.',
   'walkthrough.blocked.emptyDiff.title': 'İncelenecek bir şey yok',
   'walkthrough.blocked.emptyDiff.description': 'Bu kapsamda henüz değişiklik yok.',
   'walkthrough.blocked.contextTooSmall.title': 'Bu diff, geçerli model için çok büyük',
@@ -2554,7 +2562,7 @@ export const dict = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'Rehberli bir diyalog aracılığıyla zamanlanmış görev tanımlar.',
   'chat.chatInput.toast.craftGoalFailed': 'Hedef oluşturma başlatılamadı',
   'chat.chatInput.toast.scheduleTaskFailed': 'Zamanlanmış görev kurulumu başlatılamadı',
-  'chat.commandAutocomplete.command.catchUpDescription': 'Bağlamı yeniden kurar: ne yaptığını ve nereden devam edeceğini gösterir.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'Yeni sohbette devam eden işleri özetler. Mevcut sohbette ajan değişiklikleri gönderebilir, PR ve sorunları kapatabilir ve sohbeti tamamlandı olarak işaretleyebilir.',
   'chat.commandAutocomplete.command.debugDescription': 'Düzeltme önermeden önce hatanın kök nedenini rehberli şekilde araştırır.',
   'chat.commandAutocomplete.command.weighDescription': 'Commit etmeden önce 2-3 yaklaşımı ödünleşimleriyle değerlendirir ve bir öneri sunar.',
   'chat.commandAutocomplete.command.exploreDescription': 'Bu kod tabanında yön bulmanı sağlar: mimarinin ve ana bölümlerin üst düzey bir turu.',
@@ -2704,6 +2712,19 @@ export const dict = {
   'chat.chatInput.placeholder.chat': 'Planla, oluştur veya sor. Bahsetmek için @, skill\'ler için $, komutlar için /',
   'chat.chatInput.placeholder.chatCompact': 'Planla, oluştur veya sor',
   'chat.chatInput.placeholder.selectSession': 'Sohbete başlamak için bir session seç veya oluştur',
+  'voice.chat.mode': 'Sohbet',
+  'voice.chat.starting': 'Başlatılıyor…',
+  'voice.chat.speaking': 'Konuşuyorsun',
+  'voice.chat.reading': 'Ajan konuşuyor',
+  'voice.chat.working': 'Ajan çalışıyor',
+  'voice.chat.failed': 'Ses hatası. Tekrar dene.',
+  'voice.chat.paused': 'Mikrofon kapalı',
+  'voice.chat.listening': 'Dinliyor · Otomatik gönder',
+  'voice.chat.stop': 'Ajanı durdur',
+  'voice.chat.mute': 'Sessize al',
+  'voice.chat.resume': 'Sürdür',
+  'voice.chat.end': 'Bitir',
+  'voice.chat.switchHere': 'Burada konuş',
   'chat.dictation.start': 'Dikteyi başlat',
   'chat.dictation.overlayAria': 'Dikte',
   'chat.dictation.downloadingModel': 'Konuşma modeli indiriliyor...',
@@ -3700,6 +3721,24 @@ export const dict = {
   'chat.workStatus.pinned.unpin': 'Mesajın sabitlemesini kaldır',
   'chat.workStatus.pinned.reveal': 'Mesaja git',
   'chat.workStatus.pinned.unpinFailed': 'Mesajın sabitlemesi kaldırılamadı',
+  'chat.workStatus.section.openDecisions': 'Açık kararlar',
+  'chat.workStatus.openDecisions.untitledBlock': 'Yanıttaki seçenekler',
+  'chat.workStatus.openDecisions.untitledPage': 'Sayfa',
+  'chat.workStatus.openDecisions.locating': 'Sayfa, aranıyor…',
+  'chat.workStatus.openDecisions.hiddenByRevert': 'Geri alma nedeniyle gizlendi',
+  'chat.workStatus.openDecisions.notFound': 'Bu oturumda bulunamadı',
+  'chat.workStatus.openDecisions.scanning': 'Mesajlar okunuyor…',
+  'chat.workStatus.openDecisions.rechecking': 'Yeniden denetleniyor…',
+  'chat.workStatus.openDecisions.checking': 'Bazı yanıtlar hâlâ denetleniyor',
+  'chat.workStatus.openDecisions.unknown': 'Bazı yanıtlar denetlenemedi',
+  'chat.workStatus.openDecisions.error': 'Mesajlar okunamadı',
+  'chat.workStatus.openDecisions.retry': 'Yeniden dene',
+  'chat.workStatus.openDecisions.incomplete': 'Eski mesajlar henüz denetlenmedi',
+  'chat.workStatus.openDecisions.checkOlder': 'Eskileri denetle',
+  'chat.workStatus.openDecisions.pagesLoading': 'Açık sayfalar yükleniyor',
+  'chat.workStatus.openDecisions.pagesFailed': 'Açık sayfalar okunamadı',
+  'chat.workStatus.openDecisions.pagesUnavailable': 'Sayfalar burada kullanılamıyor',
+  'chat.workStatus.openDecisions.none': 'Açık karar yok',
   'chat.workStatus.action.openContext': 'Bağlam panelini aç',
   'chat.workStatus.section.linkedIssues': 'Bağlantılı',
   'chat.workStatus.linkedIssues.openOnProvider': '{reference} öğesini {provider} üzerinde aç',
@@ -3795,6 +3834,7 @@ export const dict = {
   'chat.message.context.codeCommentFile': '{file} hakkında yorum',
   'chat.message.context.chatQuote': 'Önceki bir mesajdan alıntı',
   'chat.message.context.showQuoteSource': 'Orijinal mesajda göster',
+  'chat.message.context.jumpToUserMessage': 'Kullanıcı mesajına git',
   'chat.message.context.fileQuote': '{file} dosyasından seçim',
   'chat.chatInput.chatQuoteContextRemove': 'Sohbet alıntılarını kaldır',
   'chat.chatInput.contextPreview.edit': 'Yorumu düzenle',

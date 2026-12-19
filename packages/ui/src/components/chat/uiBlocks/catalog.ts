@@ -533,7 +533,7 @@ const fieldOf = (node: z.infer<typeof blockNode>): BlockField | null => {
 export const DEFAULT_TIME = '09:00';
 
 const choiceStart = (field: z.infer<typeof blockProps.Choice>): string | string[] | undefined => {
-  const labels = new Set(field.options.map((option) => (typeof option === 'string' ? option : option.label)));
+  const labels = new Set(field.options.map((option) => choiceOption.parse(option).label));
   const known = [...new Set([field.value ?? []].flat())].filter((label) => labels.has(label));
   if (!known.length) return undefined;
   return field.multiple ? known : known[0];
@@ -578,6 +578,27 @@ export function blockQuestions(root: BlockValue): string[] {
   return questions;
 }
 
+export function spokenQuestions(source: string): string {
+  const parsed = parseUiBlock(source, true, true);
+  if (parsed.kind !== 'ready') return '';
+  const lines: string[] = [];
+  let lastTitle = '';
+  eachNode(parsed.root, (node, title) => {
+    const field = fieldOf(node);
+    const button = node.typeName === 'Button' ? blockProps.Button.safeParse(node.props).data : undefined;
+    if (!field && !button) return;
+    if (title && title !== lastTitle) lines.push(title);
+    lastTitle = title;
+    if (field && field.label !== field.name && field.label !== title) lines.push(field.label);
+    if (node.typeName === 'Choice') {
+      const options = blockProps.Choice.safeParse(node.props).data?.options ?? [];
+      for (const option of options) lines.push(choiceOption.parse(option).label);
+    }
+    if (button) lines.push(button.label);
+  });
+  return lines.join('\n');
+}
+
 export function answeringFrame(root: BlockValue, extensions: ExtensionBlocks): string | null {
   let found: string | null = null;
   eachNode(root, (node) => {
@@ -585,6 +606,53 @@ export function answeringFrame(root: BlockValue, extensions: ExtensionBlocks): s
   });
   return found;
 }
+
+export const asksSomethingOf = (root: BlockValue, extensions: ExtensionBlocks): boolean => (
+  blockFields(root).length > 0 || blockButtonCount(root) > 0 || answeringFrame(root, extensions) !== null
+);
+
+export function askingTitle(root: BlockValue, extensions: ExtensionBlocks): string | null {
+  let title: string | null = null;
+  let found = false;
+  eachNode(root, (node, cardTitle) => {
+    if (found) return;
+    const field = fieldOf(node);
+    if (!field && node.typeName !== 'Button' && !extensions.get(node.typeName)?.answers) return;
+    found = true;
+    title = cardTitle.trim() || (field ? (field.label !== field.name ? field.label : field.name) : null);
+  });
+  return title;
+}
+
+const visibleProps = z.object({
+  title: z.string().optional(),
+  label: z.string().optional(),
+  markdown: z.string().optional(),
+  value: z.union([z.string(), z.number()]).optional(),
+  columns: z.array(z.string()).optional(),
+  items: z.array(z.object({
+    title: z.string().optional(),
+    label: z.string().optional(),
+    value: z.union([z.string(), z.number()]).optional(),
+  })).optional(),
+});
+
+function visibleText(root: BlockValue): string {
+  const words: (string | number | undefined)[] = [];
+  eachNode(root, (node) => {
+    const shown = visibleProps.safeParse(node.props).data;
+    if (!shown) return;
+    words.push(shown.title, shown.label, shown.markdown, shown.value, ...shown.columns ?? []);
+    for (const item of shown.items ?? []) words.push(item.title, item.label, item.value);
+  });
+  return words.filter((word) => word !== undefined && word !== '').join(' ');
+}
+
+export const askedQuestion = (root: BlockValue, extensions: ExtensionBlocks): string | null => (
+  askingTitle(root, extensions) ?? blockQuestions(root)[0] ?? null
+);
+
+export const blockSummary = (root: BlockValue): string => askedQuestion(root, NO_EXTENSION_BLOCKS) ?? visibleText(root);
 
 export type BlockPath = string;
 export const blockPath = (parent: BlockPath, index: number): BlockPath => (parent ? `${parent}/${index}` : String(index));

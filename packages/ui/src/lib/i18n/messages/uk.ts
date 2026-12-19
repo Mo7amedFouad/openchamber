@@ -37,6 +37,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
@@ -45,6 +46,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -286,6 +288,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n.uk,
   ...sessionCostI18n.uk,
   ...connectionHeartbeatI18n.uk,
+  ...scheduledTaskProjectsI18n.uk,
   ...machineUsageI18n.uk,
   ...openCodeProxyI18n.uk,
   ...workStatusAccountsI18n.uk,
@@ -294,6 +297,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n.uk,
   ...consoleBudgetsI18n.uk,
   ...imageToolI18n.uk,
+  ...openCodeVoiceI18n.uk,
   ...sharePagesI18n.uk,
   ...receivedPagesI18n.uk,
   ...accountPagesI18n.uk,
@@ -372,6 +376,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.message.context.codeCommentFile": "Коментар до {file}",
   'chat.message.context.chatQuote': 'Цитата з попереднього повідомлення',
   'chat.message.context.showQuoteSource': 'Показати в оригінальному повідомленні',
+  'chat.message.context.jumpToUserMessage': 'Перейти до повідомлення користувача',
   'chat.message.context.fileQuote': 'Виділене з {file}',
   'chat.chatInput.chatQuoteContextRemove': 'Прибрати цитати з чату',
   'chat.chatInput.contextPreview.edit': 'Редагувати коментар',
@@ -681,6 +686,8 @@ export const dict: Record<I18nKey, string> = {
   "sessions.scheduledTasks.editor.targetHint": "Очікує в черзі повідомлень, доки сесія стане неактивною. Типові налаштування зберігають вибір цільової сесії.",
   "sessions.scheduledTasks.editor.targetLoadFailed": "Не вдалося завантажити сесії цього проєкту.",
   "sessions.scheduledTasks.editor.targetRetry": "Спробувати ще раз",
+  "sessions.scheduledTasks.editor.chatsCatalogFailed": "Не вдалося завантажити моделі й агентів для Чатів.",
+  "sessions.scheduledTasks.editor.projectRemoved": "Цей проєкт видалено, тому його моделі й агентів не можна завантажити.",
   "sessions.scheduledTasks.editor.targetRequired": "Виберіть цільову сесію.",
   "sessions.scheduledTasks.editor.target.search": "Пошук сесій",
   "sessions.scheduledTasks.editor.target.empty": "У цьому проєкті немає сесій.",
@@ -1668,6 +1675,8 @@ export const dict: Record<I18nKey, string> = {
   "walkthrough.export.menuAria": "Експортувати розбір",
   "walkthrough.blocked.noModel.title": "Немає доступної small model",
   "walkthrough.blocked.noModel.description": "Увійдіть до провайдера моделей, щоб створити розбір.",
+  "walkthrough.blocked.trustRequired.title": "Потрібна довіра до папки",
+  "walkthrough.blocked.trustRequired.description": "OpenChamber не може читати моделі в {directory}, доки ви не довірятимете її конфігурації. Довіртеся папці та перевірте ще раз.",
   "walkthrough.blocked.emptyDiff.title": "Немає що оглядати",
   "walkthrough.blocked.emptyDiff.description": "У цій області поки що немає змін.",
   "walkthrough.blocked.contextTooSmall.title": "Цей diff завеликий для поточної моделі",
@@ -2084,6 +2093,19 @@ export const dict: Record<I18nKey, string> = {
   'diffView.reviewDialog.actions.starting': 'Запуск...',
   'diffView.reviewDialog.toast.noSessionDirectory': 'Директорія сесії недоступна',
   'diffView.reviewDialog.toast.startFailed': 'Не вдалося запустити review flow',
+  'voice.chat.mode': 'Розмова',
+  'voice.chat.starting': 'Вмикаю…',
+  'voice.chat.speaking': 'Ти говориш',
+  'voice.chat.reading': 'Агент говорить',
+  'voice.chat.working': 'Агент працює',
+  'voice.chat.failed': 'Збій звуку. Спробуй ще.',
+  'voice.chat.paused': 'Мікрофон вимкнено',
+  'voice.chat.listening': 'Слухаю · Автонадсилання',
+  'voice.chat.stop': 'Зупинити агента',
+  'voice.chat.mute': 'Пауза',
+  'voice.chat.resume': 'Продовжити',
+  'voice.chat.end': 'Завершити',
+  'voice.chat.switchHere': 'Говорити тут',
   'chat.dictation.start': 'Почати диктування',
   'chat.dictation.overlayAria': 'Диктування',
   'chat.dictation.downloadingModel': 'Завантаження мовної моделі...',
@@ -2665,7 +2687,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.commandAutocomplete.command.scheduleTaskDescription": "Визначити заплановану задачу через керований діалог.",
   "chat.chatInput.toast.craftGoalFailed": "Не вдалося розпочати формування Goal",
   "chat.chatInput.toast.scheduleTaskFailed": "Не вдалося розпочати налаштування запланованої задачі",
-  "chat.commandAutocomplete.command.catchUpDescription": "Повернутись у контекст: над чим працювали і звідки продовжити.",
+  "chat.commandAutocomplete.command.catchUpDescription": "У новому чаті переглянути сесії в роботі. У наявному агент може запушити зміни, закрити PR і задачі та позначити чат завершеним.",
   "chat.commandAutocomplete.command.debugDescription": "Кероване дослідження першопричини бага перед тим, як пропонувати фікс.",
   "chat.commandAutocomplete.command.weighDescription": "Зважити 2-3 підходи з trade-offs і рекомендацією перш ніж братися до роботи.",
   'chat.commandAutocomplete.command.btwDescription': 'Поставте побічне питання в тимчасовій дочірній сесії, не відволікаючи цей чат.',
@@ -3890,6 +3912,24 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.pinned.unpin': 'Відпінити повідомлення',
   'chat.workStatus.pinned.reveal': 'Перейти до повідомлення',
   'chat.workStatus.pinned.unpinFailed': 'Не вдалося відпінити повідомлення',
+  'chat.workStatus.section.openDecisions': 'Відкриті рішення',
+  'chat.workStatus.openDecisions.untitledBlock': 'Варіанти у відповіді',
+  'chat.workStatus.openDecisions.untitledPage': 'Сторінка',
+  'chat.workStatus.openDecisions.locating': 'Сторінка, пошук…',
+  'chat.workStatus.openDecisions.hiddenByRevert': 'Приховано через скасування',
+  'chat.workStatus.openDecisions.notFound': 'Не знайдено в цьому сеансі',
+  'chat.workStatus.openDecisions.scanning': 'Читання повідомлень…',
+  'chat.workStatus.openDecisions.rechecking': 'Повторна перевірка…',
+  'chat.workStatus.openDecisions.checking': 'Деякі відповіді ще перевіряються',
+  'chat.workStatus.openDecisions.unknown': 'Не вдалося перевірити деякі відповіді',
+  'chat.workStatus.openDecisions.error': 'Не вдалося прочитати повідомлення',
+  'chat.workStatus.openDecisions.retry': 'Повторити',
+  'chat.workStatus.openDecisions.incomplete': 'Старіші повідомлення ще не перевірено',
+  'chat.workStatus.openDecisions.checkOlder': 'Перевірити старіші',
+  'chat.workStatus.openDecisions.pagesLoading': 'Завантаження відкритих сторінок',
+  'chat.workStatus.openDecisions.pagesFailed': 'Не вдалося прочитати відкриті сторінки',
+  'chat.workStatus.openDecisions.pagesUnavailable': 'Сторінки тут недоступні',
+  'chat.workStatus.openDecisions.none': 'Немає відкритих рішень',
   'chat.workStatus.action.openContext': 'Відкрити панель контексту',
   'chat.workStatus.section.linkedIssues': 'Прилінковане',
   'chat.workStatus.linkedIssues.openOnProvider': 'Відкрити {reference} на {provider}',

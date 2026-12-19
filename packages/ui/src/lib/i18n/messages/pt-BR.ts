@@ -37,6 +37,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
@@ -45,6 +46,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -286,6 +288,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n['pt-BR'],
   ...sessionCostI18n['pt-BR'],
   ...connectionHeartbeatI18n['pt-BR'],
+  ...scheduledTaskProjectsI18n['pt-BR'],
   ...machineUsageI18n['pt-BR'],
   ...openCodeProxyI18n['pt-BR'],
   ...workStatusAccountsI18n['pt-BR'],
@@ -294,6 +297,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n['pt-BR'],
   ...consoleBudgetsI18n['pt-BR'],
   ...imageToolI18n['pt-BR'],
+  ...openCodeVoiceI18n['pt-BR'],
   ...sharePagesI18n['pt-BR'],
   ...receivedPagesI18n['pt-BR'],
   ...accountPagesI18n['pt-BR'],
@@ -372,6 +376,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.message.context.codeCommentFile": "Comentário sobre {file}",
   'chat.message.context.chatQuote': 'Citação de uma mensagem anterior',
   'chat.message.context.showQuoteSource': 'Mostrar na mensagem original',
+  'chat.message.context.jumpToUserMessage': 'Ir para a mensagem do usuário',
   'chat.message.context.fileQuote': 'Seleção de {file}',
   'chat.chatInput.chatQuoteContextRemove': 'Remover citações do chat',
   'chat.chatInput.contextPreview.edit': 'Editar comentário',
@@ -681,6 +686,8 @@ export const dict: Record<I18nKey, string> = {
   "sessions.scheduledTasks.editor.targetHint": "Espera na fila de mensagens até a sessão ficar ociosa. Os padrões mantêm a seleção da sessão de destino.",
   "sessions.scheduledTasks.editor.targetLoadFailed": "Não foi possível carregar as sessões deste projeto.",
   "sessions.scheduledTasks.editor.targetRetry": "Tentar novamente",
+  "sessions.scheduledTasks.editor.chatsCatalogFailed": "Não foi possível carregar os modelos e agentes de Conversas.",
+  "sessions.scheduledTasks.editor.projectRemoved": "Este projeto foi removido, então não é possível carregar seus modelos e agentes.",
   "sessions.scheduledTasks.editor.targetRequired": "Selecione uma sessão de destino.",
   "sessions.scheduledTasks.editor.target.search": "Buscar sessões",
   "sessions.scheduledTasks.editor.target.empty": "Este projeto não tem sessões.",
@@ -1668,6 +1675,8 @@ export const dict: Record<I18nKey, string> = {
   "walkthrough.export.menuAria": "Exportar percurso",
   "walkthrough.blocked.noModel.title": "Nenhum modelo pequeno disponível",
   "walkthrough.blocked.noModel.description": "Entre em um provedor de modelos para gerar uma revisão.",
+  "walkthrough.blocked.trustRequired.title": "Confiança na pasta necessária",
+  "walkthrough.blocked.trustRequired.description": "O OpenChamber não pode ler modelos em {directory} até você confiar na configuração dele. Confie na pasta e tente novamente.",
   "walkthrough.blocked.emptyDiff.title": "Nada para revisar",
   "walkthrough.blocked.emptyDiff.description": "Ainda não há mudanças neste escopo.",
   "walkthrough.blocked.contextTooSmall.title": "Este diff é grande demais para o modelo atual",
@@ -2084,6 +2093,19 @@ export const dict: Record<I18nKey, string> = {
   'diffView.reviewDialog.actions.starting': 'Iniciando...',
   'diffView.reviewDialog.toast.noSessionDirectory': 'O diretório da sessão está indisponível',
   'diffView.reviewDialog.toast.startFailed': 'Falha ao iniciar o fluxo de revisão',
+  'voice.chat.mode': 'Conversa',
+  'voice.chat.starting': 'Iniciando…',
+  'voice.chat.speaking': 'Você está falando',
+  'voice.chat.reading': 'O agente fala',
+  'voice.chat.working': 'O agente trabalha',
+  'voice.chat.failed': 'Falha de áudio. Tente novamente.',
+  'voice.chat.paused': 'Microfone desligado',
+  'voice.chat.listening': 'Ouvindo · Envio automático',
+  'voice.chat.stop': 'Parar agente',
+  'voice.chat.mute': 'Silenciar',
+  'voice.chat.resume': 'Retomar',
+  'voice.chat.end': 'Encerrar',
+  'voice.chat.switchHere': 'Falar aqui',
   'chat.dictation.start': 'Iniciar ditado',
   'chat.dictation.overlayAria': 'Ditado',
   'chat.dictation.downloadingModel': 'Baixando o modelo de fala...',
@@ -2665,7 +2687,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.commandAutocomplete.command.scheduleTaskDescription": "Defina uma tarefa agendada por meio de um diálogo guiado.",
   "chat.chatInput.toast.craftGoalFailed": "Não foi possível iniciar a criação do Goal",
   "chat.chatInput.toast.scheduleTaskFailed": "Não foi possível iniciar a configuração da tarefa agendada",
-  "chat.commandAutocomplete.command.catchUpDescription": "Retome o contexto: o que você estava fazendo e por onde continuar.",
+  "chat.commandAutocomplete.command.catchUpDescription": "Em um novo chat, veja o trabalho em andamento. Em um chat existente, o agente pode enviar alterações, fechar PRs e issues e marcar o chat como concluído.",
   "chat.commandAutocomplete.command.debugDescription": "Investigação guiada da causa raiz de um bug antes de propor uma correção.",
   "chat.commandAutocomplete.command.weighDescription": "Compare 2-3 abordagens com seus prós e contras e uma recomendação antes de decidir.",
   'chat.commandAutocomplete.command.btwDescription': 'Faça uma pergunta paralela em uma sessão filha temporária sem desviar este chat.',
@@ -3890,6 +3912,24 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.pinned.unpin': 'Desafixar mensagem',
   'chat.workStatus.pinned.reveal': 'Ir para a mensagem',
   'chat.workStatus.pinned.unpinFailed': 'Não foi possível desafixar a mensagem',
+  'chat.workStatus.section.openDecisions': 'Decisões em aberto',
+  'chat.workStatus.openDecisions.untitledBlock': 'Opções em uma resposta',
+  'chat.workStatus.openDecisions.untitledPage': 'Página',
+  'chat.workStatus.openDecisions.locating': 'Página, localizando…',
+  'chat.workStatus.openDecisions.hiddenByRevert': 'Oculta por uma reversão',
+  'chat.workStatus.openDecisions.notFound': 'Não encontrada nesta sessão',
+  'chat.workStatus.openDecisions.scanning': 'Lendo mensagens…',
+  'chat.workStatus.openDecisions.rechecking': 'Verificando novamente…',
+  'chat.workStatus.openDecisions.checking': 'Algumas respostas ainda estão sendo verificadas',
+  'chat.workStatus.openDecisions.unknown': 'Não foi possível verificar algumas respostas',
+  'chat.workStatus.openDecisions.error': 'Não foi possível ler as mensagens',
+  'chat.workStatus.openDecisions.retry': 'Tentar novamente',
+  'chat.workStatus.openDecisions.incomplete': 'Mensagens mais antigas ainda não verificadas',
+  'chat.workStatus.openDecisions.checkOlder': 'Verificar mais antigas',
+  'chat.workStatus.openDecisions.pagesLoading': 'Carregando as páginas abertas',
+  'chat.workStatus.openDecisions.pagesFailed': 'Não foi possível ler as páginas abertas',
+  'chat.workStatus.openDecisions.pagesUnavailable': 'As páginas não estão disponíveis aqui',
+  'chat.workStatus.openDecisions.none': 'Nenhuma decisão em aberto',
   'chat.workStatus.action.openContext': 'Abrir painel de contexto',
   'chat.workStatus.section.linkedIssues': 'Vinculados',
   'chat.workStatus.linkedIssues.openOnProvider': 'Abrir {reference} no {provider}',

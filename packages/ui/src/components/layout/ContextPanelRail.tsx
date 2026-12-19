@@ -95,6 +95,7 @@ import { useContextPanelDetach } from './useContextPanelDetach';
 import { isContextWindow } from '@/lib/contextWindow/role';
 import { returnPanelToOwner } from '@/lib/contextWindow/panel';
 import { ContextRailTooltipDetails } from './ContextRailUsage';
+import { preloadContextSurface } from './contextSurfaceLoaders';
 import { ZoneMoveMenuItems } from './ZoneMoveMenuItems';
 import { startZoneDragGesture, type ZoneDragGesture } from './zoneDrag';
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu';
@@ -102,7 +103,7 @@ import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { useSubagentsSurfaceShown } from '@/components/chat/subagents/panel';
 import { useLeadView } from '@/hooks/useLeadView';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useSessionSelector } from '@/sync/live-session-hooks';
+import { useLeadSessionSelector } from '@/sync/live-session-hooks';
 import { getLeadDigest } from '@/lib/sessionLead';
 import { useWorkflowsSurfaceShown } from '@/lib/workflows/panel';
 
@@ -111,6 +112,7 @@ const RAIL_SCROLL_FADE_PX = 24;
 const RAIL_DRAG_OUT_PX = 16;
 const RAIL_NUMBER_HOLD_DELAY_MS = 500;
 const EMPTY_TABS: never[] = [];
+const countLeadQuestions = (session: Parameters<typeof getLeadDigest>[0]) => getLeadDigest(session)?.questions.length ?? 0;
 
 type RailItemProps = {
   surface: ContextSurfaceDescriptor;
@@ -168,6 +170,7 @@ const ContextPanelRailItem = React.memo<RailItemProps>(({
             type="button"
             {...attributes}
             {...listeners}
+            onPointerEnter={() => preloadContextSurface(surface.mode)}
             onClick={() => onSelect(surface)}
             aria-label={badgeAriaLabel ?? label}
             aria-pressed={isActive}
@@ -355,7 +358,7 @@ export const ContextPanelRail: React.FC = () => {
   const subagentsShown = useSubagentsSurfaceShown();
   const currentId = useSessionUIStore((state) => state.currentSessionId);
   const { key: lead } = useLeadView(currentId, effectiveDirectory || undefined);
-  const waiting = useSessionSelector(currentId, effectiveDirectory || undefined, (session) => getLeadDigest(session)?.questions.length ?? 0);
+  const waiting = useLeadSessionSelector(currentId, effectiveDirectory || undefined, countLeadQuestions);
   const shownModes = React.useMemo(
     () => shownContextModes(panelState, contextSurfaceZones),
     [contextSurfaceZones, panelState],
@@ -500,7 +503,6 @@ export const ContextPanelRail: React.FC = () => {
     <nav
       ref={railRef}
       aria-label={t('contextRail.aria.rail')}
-      data-theme-part="icon-rail"
       data-rail-dock={horizontal ? 'bottom' : 'right'}
       className={cn(
         'flex flex-shrink-0 items-center gap-2',

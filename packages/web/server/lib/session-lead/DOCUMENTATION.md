@@ -76,8 +76,11 @@ entries (`../session-knowledge/`), the control service routes the actions
   New reports and changes to the Pool snapshot emit `openchamber:lead-overview-changed`
   with `properties.sessionId` after storage. Reading the panel never emits it.
 - Reading or paging `lead.overview` costs no model call. Only a visible panel
-  requests `lead.refreshOverview`. New facts, direction changes and decisions permit a refresh after the
-  15-minute cooldown. A durable claim precedes catalog discovery. Clients
+  requests `lead.refreshOverview`. New facts, direction changes, decisions and
+  UI locale changes permit a refresh after the 15-minute cooldown. Clients send
+  the active locale on Overview reads and refreshes. Older clients omit it and
+  use the saved server setting; an unrecognized tag falls back to English with a
+  warning. A durable claim precedes catalog discovery. Clients
   share a pending generation and a failed attempt retains the previous summary.
   `configured-only` accepts the user's Small Model or OpenCode's configured
   title model. The default chat model and other providers are never substitutes.
@@ -86,7 +89,8 @@ entries (`../session-knowledge/`), the control service routes the actions
 
 The summary describes the lead's current directions, results and decisions.
 Worker excerpts provide context, not the current state. A fingerprint of the
-lead's input at generation time and the fact cursor travel with the summary.
+lead's input, including the requested UI locale, and the fact cursor travel with
+the summary.
 `summaryOutdated` marks the last success if either changed, a source is stale or
 an older summary lacks a fingerprint. `refresh.needed` compares the same inputs
 and requires something to summarize. Incomplete sources prevent a start.
@@ -94,6 +98,21 @@ Each success stores the start time, fingerprint and fact cursor of its input.
 Changes during generation stay pending for the next visible Overview refresh,
 at least 15 minutes after the attempt started. Failures keep the previous success.
 Writing a summary does not change its own inputs.
+
+### Why the summary fingerprint includes the UI locale
+
+The summary is prose for the person reading Overview. The same facts can need a
+new summary after that person changes language, so locale is part of the input
+identity. Keeping it in the fingerprint makes the previous summary visibly
+outdated and lets the normal cooldown govern the replacement.
+
+### Why Overview keeps one summary across client locales
+
+A lead has one shared summary row. Clients normally share the saved profile
+locale. If two clients request different languages, each compares the stored
+summary with its own locale, so the 15-minute cooldown bounds regeneration and
+one client can still see the summary as outdated. Per-language summary storage
+would require a journal migration and is outside this fix.
 
 ### Directions and team statistics
 
@@ -198,7 +217,8 @@ with nonzero or unknown usage and no observed interval, not missing minutes.
   suspends that participant. A disconnect checkpoints elapsed time and clears
   live membership. Reconnect reconciles active sessions with outstanding
   requests and the current index. Stored history cannot start a clock.
-- `lead.strategy` takes `sessionId` and boolean `enabled`. Every lead starts
+- `lead.strategy` takes `sessionId`, boolean `enabled` and an optional `locale`
+  for the returned Overview projection. Every lead starts
   opted out. Only enabled time advances its independent three-hour clock.
   Disabling pauses that clock and cancels outstanding work. A review starts
   with a fresh prompt, the lead's exact model and variant, the brief, current
@@ -344,8 +364,11 @@ page and lets other clients pay only for the digest they already show.
 - `avatar` (`{ icon, color }`) is the face the user picked, written only by
   `lead.avatar`, which is the user's alone (it refuses a call from a session,
   `403`). It takes `sessionId`, `at` (the `lead.at` the user saw), `icon`
-  (one of `LEAD_BOT_KEYS`) and `color` (one of `LEAD_COLOR_KEYS`, a `#rrggbb`
-  hex, or null) and refuses anything else (`400`). Under the metadata lock it
+  (one of `LEAD_BOT_KEYS` or an `extensionId:packId:iconId` reference) and
+  `color` (one of `LEAD_COLOR_KEYS`, a `#rrggbb` hex, or null) and refuses
+  anything else (`400`). A reference must name an icon of an enabled, approved
+  extension on the machine that holds the lead: `400` when it does not, `503`
+  when the catalog cannot be read. Under the metadata lock it
   refuses with `409` when the session is no lead or its `at` differs, and
   otherwise writes the whole avatar, null as `none`. The key lists mirror
   `packages/ui/src/lib/leadAvatar.ts`; a test pins them equal. Digest and
@@ -378,7 +401,11 @@ page and lets other clients pay only for the digest they already show.
   instead of compacting, and the next readable read decides. The wait
   follows the model of the last turn, the threshold the one selected when it ends. A turn that starts
   cancels the timer; a session the user keeps warm, one that is running again,
-  one that is archived and one that is no lead any more are left alone. Overflow compaction during
+  one that is archived and one that is no lead any more are left alone.
+  Sleep requires a confirmed empty OpenCode inbox just before the request.
+  Compaction drains queued input, including quiet `waiting` reports sent with
+  `resume: false`, and can start an assistant turn. Leave that input for the
+  next turn, whose idle event schedules sleep again. Overflow compaction during
   a turn stays with the model. A sleep compaction is a quiet turn
   (`../event-stream/quiet-compaction.ts`): the lead shows no activity, no
   notification goes out, and a lead that was read stays read.
@@ -524,10 +551,17 @@ child's agent may do: users give their subagents permissions on purpose.
 A lead left to pick "a strong one" and "a cheaper one" chose differently from
 one child to the next, a cheap model where the user wanted their strong one,
 and the user saw the mix only in the sidebar. Which model spends whose money
-is the user's call, so the lead settles it once per direction. It brings a
-proposal built from the user's favorites, recent models and limits, so the
+is the user's call, so the lead settles it once per lead session. It brings a
+proposal based on the task, model capabilities, available providers and
+remaining quotas when known, so the
 user answers "yes" or changes one line, and it keeps the agreement in the
-brief, so it survives compaction.
+brief, so it survives compaction. New tasks and tracks reuse the agreement
+unless the user limited its scope. Reopen it only at the user's request, when
+the approved models are unavailable or when the lead can explain why they
+may not handle the work. A different model needs approval before dispatch.
+The instruction to end the turn after asking matters: in live trials a lead
+that was only told to agree on models dispatched immediately, even with a
+reminder on the optional model parameter.
 
 ### Why authority comes first and constraints carry their scope
 
@@ -570,6 +604,11 @@ what the UI shows, and lands on whatever `lead` is stored when it arrives, so
 no color was lost, a lone color could be stored, and a pick could land on a
 mark made again. The action writes the whole avatar under the metadata lock,
 only for the mark the user saw, as `lead.answer` does for answers.
+
+An extension's icon key stays in metadata while the extension is missing or
+paused, so the same choice can render when the pack returns. The catalog is
+needed only when the user saves an extension icon. A remote lead's request
+goes to its own machine and checks that machine's catalog.
 
 ### Why the server records answers, before the lead is woken
 

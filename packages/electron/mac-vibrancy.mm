@@ -13,13 +13,11 @@
 }
 @end
 
-static void clearBackdrop(NSWindow *owner) {
-  for (NSWindow *panel in [owner.childWindows copy]) {
-    if (![panel isKindOfClass:OCBackdropPanel.class]) continue;
-    [NSNotificationCenter.defaultCenter removeObserver:panel];
-    [owner removeChildWindow:panel];
-    [panel orderOut:nil];
+static OCBackdropPanel *backdropFor(NSWindow *owner) {
+  for (NSWindow *panel in owner.childWindows) {
+    if ([panel isKindOfClass:OCBackdropPanel.class]) return (OCBackdropPanel *)panel;
   }
+  return nil;
 }
 
 static OCBackdropPanel *createBackdrop(NSWindow *owner) {
@@ -27,6 +25,7 @@ static OCBackdropPanel *createBackdrop(NSWindow *owner) {
       styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
       backing:NSBackingStoreBuffered defer:NO];
   panel.releasedWhenClosed = NO;
+  panel.appearance = owner.appearance;
   panel.level = owner.level;
   panel.hidesOnDeactivate = NO;
   panel.opaque = NO;
@@ -72,9 +71,19 @@ static napi_value update(napi_env env, napi_callback_info info) {
   NSWindow *owner = view.window;
   const auto *points = static_cast<const int32_t *>(data);
   bool ok = owner != nil;
+  OCBackdropPanel *panel = nil;
   @try {
-    clearBackdrop(owner);
-    OCBackdropPanel *panel = ok && count ? createBackdrop(owner) : nil;
+    // Empty geometry is a temporary return to Electron's full-window blur.
+    // Keep the child ordered so window switchers don't see another window open.
+    panel = backdropFor(owner);
+    if (panel) {
+      panel.contentView.subviews = @[];
+      if (count && !NSEqualRects(panel.frame, owner.frame)) {
+        [panel setFrame:owner.frame display:NO];
+      }
+    } else if (ok && count) {
+      panel = createBackdrop(owner);
+    }
     if (count && !panel) ok = false;
     NSSize size = owner.frame.size;
     CGFloat radius = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? 18 : 10;
@@ -86,7 +95,12 @@ static napi_value update(napi_env env, napi_callback_info info) {
       }
       addStrip(panel, NSMakeRect(x, size.height - y - height, width, height), radius);
     }
-    if (ok && panel) {
+    // Electron only clears the NSWindow backing at creation with vibrancy.
+    // A later setBackgroundColor clears Chromium but leaves this layer opaque.
+    if (ok && count && owner.backgroundColor.alphaComponent == 1) {
+      owner.backgroundColor = [NSColor colorWithWhite:0 alpha:0.001];
+    }
+    if (ok && panel && !panel.parentWindow) {
       [NSNotificationCenter.defaultCenter addObserver:panel selector:@selector(ownerClosed:)
           name:NSWindowWillCloseNotification object:owner];
       [owner addChildWindow:panel ordered:NSWindowBelow];
@@ -94,13 +108,37 @@ static napi_value update(napi_env env, napi_callback_info info) {
   } @catch (NSException *exception) {
     ok = false;
   }
-  if (!ok) clearBackdrop(owner);
+  if (!ok) panel.contentView.subviews = @[];
   napi_get_boolean(env, ok, &result);
+  return result;
+}
+
+static napi_value setAppearance(napi_env env, napi_callback_info info) {
+  size_t argc = 2, bytes = 0;
+  napi_value args[2], result;
+  void *handle = nullptr;
+  int32_t mode;
+  if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 2 ||
+      napi_get_buffer_info(env, args[0], &handle, &bytes) != napi_ok || bytes != sizeof(void *) ||
+      napi_get_value_int32(env, args[1], &mode) != napi_ok || !NSThread.isMainThread) {
+    napi_throw_type_error(env, nullptr, "Invalid window appearance");
+    return nullptr;
+  }
+  NSView *view = (__bridge NSView *)*static_cast<void **>(handle);
+  NSWindow *owner = view.window;
+  NSAppearance *appearance = mode == 0 ? nil : [NSAppearance appearanceNamed:
+      mode == 1 ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+  owner.appearance = appearance;
+  backdropFor(owner).appearance = appearance;
+  napi_get_undefined(env, &result);
   return result;
 }
 
 NAPI_MODULE_INIT() {
   napi_value function;
   napi_create_function(env, "update", NAPI_AUTO_LENGTH, update, nullptr, &function);
+  napi_value appearance;
+  napi_create_function(env, "setAppearance", NAPI_AUTO_LENGTH, setAppearance, nullptr, &appearance);
+  napi_set_named_property(env, function, "setAppearance", appearance);
   return function;
 }
