@@ -39,6 +39,7 @@ export const normalizeState = (value: ScheduledTaskInput['state'], fallback: Sch
   const sendRetry = isFiniteNumber(retry.due) && isFiniteNumber(retry.attempts) && retry.attempts >= 1
     ? { due: Math.max(0, Math.round(retry.due)), attempts: Math.round(retry.attempts) }
     : undefined;
+  const lastCheckDigest = asNonEmptyString(source.lastCheckDigest);
   const owner = hasRunningOwnerFields(source.runningOwner) ? source.runningOwner : null;
   const ownerPid = owner && isFiniteNumber(owner.pid) && Number.isSafeInteger(owner.pid) && owner.pid > 0 ? owner.pid : undefined;
   const ownerInstance = owner ? asNonEmptyString(owner.instance) : null;
@@ -67,6 +68,7 @@ export const normalizeState = (value: ScheduledTaskInput['state'], fallback: Sch
   if (lastScheduledFor !== undefined) state.lastScheduledFor = lastScheduledFor;
   if (waitingForFolder !== undefined) state.waitingForFolder = waitingForFolder;
   if (sendRetry) state.sendRetry = sendRetry;
+  if (lastCheckDigest) state.lastCheckDigest = lastCheckDigest;
   if (state.lastStatus === 'running' && runningOwner) state.runningOwner = runningOwner;
   if (lastSessionId) state.lastSessionId = lastSessionId;
   if (lastError) state.lastError = lastError;
@@ -75,9 +77,19 @@ export const normalizeState = (value: ScheduledTaskInput['state'], fallback: Sch
   return state;
 };
 
-export const keepServerOwnedState = (state: ScheduledTaskState, stored: ScheduledTaskState | undefined) => {
-  if (stored && (stored.lastStatus === 'running' || state.lastStatus === 'running')) {
+const mergeServerState = (state: ScheduledTaskState, stored: ScheduledTaskState | undefined) => {
+  if (stored && (stored.lastStatus === 'running' || state.lastStatus === 'running'
+    || (stored.sendRetry && stored.lastScheduledFor === stored.sendRetry.due))) {
     return { ...stored, updatedAt: state.updatedAt };
   }
-  return { ...state, waitingForFolder: stored?.waitingForFolder, sendRetry: stored?.sendRetry, runningOwner: undefined };
+  return { ...state, waitingForFolder: stored?.waitingForFolder, sendRetry: stored?.sendRetry, lastCheckDigest: stored?.lastCheckDigest, runningOwner: undefined };
+};
+
+export const keepServerOwnedState = (state: ScheduledTaskState, stored: ScheduledTaskState | undefined, consumedOnce = false) => {
+  const merged = mergeServerState(state, stored);
+  if (consumedOnce) {
+    delete merged.sendRetry;
+    delete merged.nextRunAt;
+  }
+  return merged;
 };

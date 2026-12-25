@@ -44,6 +44,19 @@ describe('settings search', () => {
     }
   });
 
+  test('finds line blame only where the Git page shows it', () => {
+    for (const [context, expected] of [
+      [runtimeCtx, true],
+      [{ ...runtimeCtx, isDesktop: true }, true],
+      [{ ...runtimeCtx, isTablet: true }, false],
+      [{ ...runtimeCtx, isMobile: true }, false],
+      [{ ...runtimeCtx, isVSCode: true, isWeb: false }, false],
+    ] as const) {
+      const results = buildSettingsSearchResults({ query: 'blame', runtimeCtx: context, t, getPageTitle: (page) => page });
+      expect(results.some((result) => result.id === 'git.line-blame')).toBe(expected);
+    }
+  });
+
   test('finds subagent error notifications on every Settings surface', () => {
     for (const context of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isVSCode: true, isWeb: false }, { ...runtimeCtx, isMobile: true }]) {
       const results = buildSettingsSearchResults({ query: 'subagent errors', runtimeCtx: context, t, getPageTitle: (page) => page });
@@ -299,6 +312,18 @@ describe('settings search', () => {
     expect(results.filter((result) => result.id.startsWith('integrations.linear')).map((result) => result.id)).toEqual(['integrations.linear']);
     const acme = buildSettingsSearchResults({ query: 'acme', runtimeCtx, t, getPageTitle: (page) => page, trackers: [acmeTrackerDescriptor()] });
     expect(acme.some((result) => result.id.startsWith('integrations.acme'))).toBe(false);
+  });
+
+  test('finds the session title model setting by title and naming keywords', () => {
+    for (const query of ['session title model', 'title agent', 'rename model']) {
+      const results = buildSettingsSearchResults({
+        query,
+        runtimeCtx,
+        t,
+        getPageTitle: (page) => page,
+      });
+      expect(results.some((result) => result.id === 'sessions.title-model')).toBe(true);
+    }
   });
 
   test('finds the small model effort setting by thinking and reasoning keywords', () => {

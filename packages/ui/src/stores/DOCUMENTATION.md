@@ -303,7 +303,9 @@ on, for instance, a fresh install on OpenCode's free tier, where chat works but
 a stateless generation has nothing to run on. Session renaming, the session goal
 and the walkthrough depend on it, so their entry points read the store through
 `hooks/useSmallModelAvailability` and show a disabled control with the reason
-instead of failing after the click. Cached per runtime + directory for a
+instead of failing after the click. Session renaming reads `titlesAvailable`
+(`useTitleModelAvailability`), because a title model picked in Settings can run
+while no small model exists. Cached per runtime + directory for a
 minute, refetched only while the control that asks is open; a config change
 (provider login, settings save) or a runtime switch drops every answer. A failed
 or malformed fetch keeps the previous answer: an unreachable server is not
@@ -326,6 +328,19 @@ readiness. A changed offer clears readiness while an active download remains
 locked until its promise settles. Completion can mark only the version that
 download started for as ready. Electron owns the installer record and its
 process-wide download lock.
+
+In the web runtime a failed server check sets `error`: the server's `error`,
+also in a 200 answer, the HTTP status, or a message that the answer held no
+valid result. Only the newest web check publishes; an older one that answers
+later resolves with the newest, because callers read the store afterwards. A
+failure also drops the last offer, because
+the server's install reads the saved channel again and a channel switch whose
+check failed would install a release the dialog does not show.
+`checkConnectedServerForUpdates` throws on the same failures, and the UI passes
+them through `getUpdateCheckErrorMessage`. About and the desktop instance menu
+then show the failure instead of Up to date.
+The desktop, VS Code and mobile store checks take only the poll interval or an
+app offer from that answer and still read a failure as no result.
 
 ### Why update checks keep the download lock
 
@@ -468,7 +483,21 @@ host switcher, a mobile instance switch). Four rules hold that:
   resolves, and `synchronizeHomeDirectory` then adopts that host's
   no-project directory whatever is stored. The reset writes nothing, so the previous host's stored last
   directory survives for its next start. Coming from no host (a cold launch
-  that connects through a switch) the directory the window started with stays.
+  that connects through a switch) a web or desktop window keeps the directory it
+  started with. The mobile app keeps it only for the server it belongs to: that
+  server may not answer, and the user picks another one from the connect screen.
+  Without this the folder moved to the other server, and when it was missing
+  there, leaving it erased the last folder saved on that server. A folder with
+  no recorded owner, as after an update from a version without one, is forgotten
+  too. Moving between two keys that name no host forgets nothing.
+- `lib/lastDirectory.ts` is the only writer of `lastDirectory` and saves the
+  host's runtime key beside it as `lastDirectoryOwner`. A write without a host
+  keeps the owner of the same folder and gives any other folder none. The old
+  owner is removed first, so an interrupted write never pairs a folder with the
+  wrong host.
+- In the mobile app the chats root is never left as a missing directory. A
+  server creates it with its first chat, it is where leaving would lead, and
+  leaving would clear the last folder saved on the server.
   Leaving a host records its directory unless it is unknown; a key that names
   no host (disconnected) records none. A host whose home lookup failed still
   has a directory, and it is recorded.
@@ -538,6 +567,7 @@ Examples:
 - `useGlobalSessionsStore.ts`
 - `useSessionFoldersStore.ts`
 - `useProjectContextStore.ts`
+- `useSessionKnowledgeStore.ts`
 - `messageQueueStore.ts`
 - `useRoutingStore.ts`
 - `useSessionWarmingStore.ts`
@@ -548,6 +578,27 @@ These stores coordinate persistent project/session metadata across multiple view
 `useProjectContextStore.ts` caches server-owned project notes, todos, and plan links, keyed by the path-derived project id. It replaced a pair of `window` CustomEvents that made every mounted notes panel re-read the whole project config. Writes are optimistic and roll back on failure; they are serialized per project, because the server's own store does a read-modify-write and two concurrent saves would otherwise race it. A load captures per-field mutation revisions and preserves fields changed by a newer write, even when that write finishes before the response arrives. A failed load sets `error` and preserves the cached snapshot. `loaded` also turns on after a note or todo write, which does not read plans; `plansLoaded` turns on only when the server returned the plan list complete (no `sharedPlansError`), so a reader that must know a project has no plan keys on it. Note and plan creation are deliberately not optimistic, since ids and timestamps are assigned by the server. Notes, todos, and plans are written through separate routes and tracked by separate in-flight flags, so a todo toggle cannot clobber a note edit in the same window. Pinned notes and plans are assembled into a synthetic context part by `lib/projectContextPinning.ts` at send time; that module tracks per-session what it already sent so an unchanged pinned set is not re-sent every turn.
 
 Ordinary loads still reuse a loaded entry. Visible-owner synchronization is owned by `lib/projectContextSync.ts`, as described in the panel's `DOCUMENTATION.md`. Forced loads wait for admitted local writes, so a notification sent before this client's save response cannot lose a peer change behind an in-flight flag. A write still pending when a forced read returns earns another read after it settles, including after rollback. Only a resolved write advances its field revision; a rejected attempt cannot hide authoritative peer data. Concurrent loads share one promise; refresh demand received during a read earns one trailing authoritative read. Runtime reset retires those promises and their generation, so an older success or failure cannot populate or alter a same-id entry on the new host.
+
+`useSessionKnowledgeStore.ts` holds what is pinned to a session: the server's
+summary (pinned notes with their origin, pinned plans, memory counts), keyed by
+host, directory and session, or by directory alone for a draft. Work status, the
+pin toggles in Project knowledge and the phone's pinned row all read it through
+`hooks/useSessionKnowledge.ts`, and every pin write goes through
+`writeSessionKnowledgePin`. Three copies used to hold this (Work status state, a
+private pins store, the API's cache), and an unpin in one left the others
+showing the pin. An entry is `loading`, `ready` or `failed`; a failed read keeps
+the last summary. A summary that names `unreadablePlans` (the shared plans folder
+could not be read) counts as failed too: its notes, readable plans and memory
+counts are taken, the named plans keep the titles last known, and the answer is
+not reused, so the next read asks again. Concurrent reads share one request, and a forced read during
+one earns one more after it. A pin write moves the key's revision, so a read
+that started before it is read again and cannot bring an unpinned entry back;
+an unpinned entry leaves at once and a newly pinned one earns a read for its
+text. The hook reads again when the pins on the session's record change (which
+bypasses the API's one-minute reuse of an answer, so a pin made by another
+client or an agent shows at once), when the owning project announces a change
+and after the event stream reconnects. A runtime reset drops every entry and
+retires the reads in flight.
 
 `useRoutingStore.ts` projects the server's Jev routing state (whether the Auto
 model may be offered, the config Settings → Routing edits, the last decision
@@ -888,11 +939,11 @@ of the session, one switch at a time. The composer shows the agent's model as
 soon as the agent changes, so what is sent matches what is shown; a person who
 wants another model on that agent picks it after choosing the agent. Picker
 changes make no session API writes,
-except while the session's turn waits for an automatic retry: the composer then
-switches the session to the unsent model pick at once
-(`sync/session-actions.ts` `applyModelPickToRetry`, driven by
-`hooks/useRetryModelPick.ts`), because OpenCode reloads the session's model
-before every attempt.
+except while the session's turn waits for an automatic retry or when resuming a
+goal (`sync/session-actions.ts` `applyModelPickToRetry`, driven by
+`hooks/useRetryModelPick.ts` and `lib/sessionGoalActions.ts`), because OpenCode
+reloads the session's model before every attempt and goal continuations keep
+the stored session model.
 
 ### Why only a pick moves an open session to another model
 
@@ -1100,7 +1151,7 @@ Core model:
 
 - active runtime owns one `directories` map keyed by directory
 - each directory entry contains:
-  - repo detection, and `repoUnreadable`: Git's message when Git could not tell whether the directory is a repository (`GIT_REPOSITORY_UNREADABLE`; a refused `safe.directory`, a Git that cannot start, a timeout). `isGitRepo` stays `null` then and every git surface shows `GitRepositoryUnreadableState` for the project root (Git's words, a retry, no "Initialize Git"), never a "not a repository" answer. A nested repository selected under the root that Git cannot read is dropped like a stale selection instead, so the picker stays reachable. A directory whose status is already on screen keeps it through one such failed read and shows the state on the next one in a row; one known only from a cache, with no status yet, shows it at once instead of waiting forever. Any answer from Git clears it.
+  - repo detection, and `repoUnreadable`: Git's message when Git could not tell whether the directory is a repository (`GIT_REPOSITORY_UNREADABLE`; a refused `safe.directory`, a Git that cannot start, a timeout). `isGitRepo` stays `null` then and every git surface shows `GitRepositoryUnreadableState` for the project root (Git's words, a retry, no "Initialize Git"), never a "not a repository" answer. A nested repository the user picked that reads as one shows its own content instead of the root's state. A nested repository selected under the root that Git cannot read is dropped like a stale selection instead, so the picker stays reachable. A directory whose status is already on screen keeps it through one such failed read and shows the state on the next one in a row; one known only from a cache, with no status yet, shows it at once instead of waiting forever. Any answer from Git clears it.
   - status, and `linesOwed`: the status came from a light read and no full read has landed yet, so it lists files without line counts. It is set from the mode of the read, never from whether `diffStats` is present, because the VS Code runtime's full status carries none. The first counts of such a status are not a change to its files: they keep cached diffs and `lastStatusChange`, where comparing against missing counts used to mark every file changed.
   - branches
   - log
@@ -1116,7 +1167,7 @@ Important properties:
 - `ensureStatus()` and `ensureAll()` are the preferred entry points for consumers
 - `fetchBranches()` reads local refs. `fetchBranches(directory, git, { remote: 'live' })` also asks every remote, which over SSH can make a hardware key ask for its PIN, so only a control the person clicks to ask for it passes that option (New worktree's "Fetch branches"). Opening a panel, a new chat, a picker or returning to the window never does. A later local refresh keeps the never-fetched branches that answer reported. Closing a PIN window refocuses the app, so the draft target's focus refresh skips a directory whose request still runs (`isAskingRemotes`); refreshes after a Git action do not wait for it
 - a non-repository answer is cached for the repository-check window; `recheckRepository()` is the one way past it, for a directory that just became a repository (Initialize Git in the shared not-a-repository state, `views/git/InitializeGitButton.tsx`). It invalidates adapter caches through `notifyGitStatusInvalidated` and forces a fresh probe and status
-- in-flight dedupe exists for status and `ensureAll()`; status dedupe is scoped to the per-directory status mutation revision, so a refresh requested after a mutation never joins a pre-mutation in-flight request
+- in-flight dedupe exists for status and `ensureAll()`; status dedupe is scoped to the per-directory status mutation revision, so a refresh requested after a mutation never joins a pre-mutation in-flight request. A shared status read never rejects: its failure is part of the answer, and `fetchStatus` throws it only in the callers that passed `throwOnError`, whichever of them started the read (`stores/gitStatusRead.ts`). Handing every caller the same rejecting promise made a background `ensureAll()` fail, unhandled, for another surface's read
 - nested repository discovery (`nestedReposByRoot`, `nestedRepoSelection`, `ensureNestedRepos`) is per-root state for the repositories under a root — its submodules and nested checkouts — whether or not the root is itself a repository; a discovered list is stored as one entry with its completeness (`complete`, `incomplete`, or `unknown` for a server that does not say), discovery failure is a `null` marker (never a valid empty result), a runtime without the discovery route (VS Code) commits an `'unsupported'` marker, a forced refresh that fails keeps the previous entry, list and completeness alike, and an in-flight discovery whose runtime switched is discarded at commit time instead of repopulating the cleared map. The entry type and its pure selectors live in `stores/nestedRepoDiscovery.ts`: `selectNestedRepos` reads the list or marker (`useNestedRepos(root)` is its hook), `selectNestedReposCompleteness` the completeness, and `selectAutoNestedRepoExclusions` the repositories auto-select skips under a root that is no repository and has no selection: those dropped as stale plus those whose last probe said no repository or unreadable (`useAutoNestedRepoExclusions(root)` is its hook; a repository not probed yet stays a candidate). The request and the three completeness values come from `lib/gitDirectories.ts` (`listGitDirectories`, `GitDirectoriesUnsupportedError`). The list keeps the server's order: the repositories outside other repositories first, then the ones inside them. Selections are persisted per runtime + root, and `useEffectiveGitDirectory(root)` resolves the directory git surfaces operate on (the selected nested repository when there is one, `root` otherwise). Picking the root itself in the picker removes the selection instead of storing the root. A selection whose repository fails its probe is dropped and remembered session-only (`staleClearedSelections`) so auto-select does not re-pick it and loop walk+probe; manual picker picks bypass the memory. `hooks/useNestedGitDirectory.ts` owns the resolution flow (root probe, discovery, auto-select only for a root that is no repository, stale-selection recovery, the picker's `repositoryOptions`: the root first when it is a repository, then the discovered ones, then — once a repository is selected — that repository and the ones discovered under it, each listed once, so a selection adds the repositories deeper than the root's walk reaches and never loses the level above it) for every consuming surface (Git tab, diff view, pull-request view, walkthrough view, mobile changes, work-status project readout), and `git/NestedRepoResolutionStates.tsx` renders the shared pending/failed/unsupported/empty states. `hooks/useProjectRepositories.ts` builds on that flow for a surface that shows every repository under the root at once: it lists the repositories, reads each one's status through `fetchStatus`, and reports which have changes and which is active (`hooks/DOCUMENTATION.md`, *Every repository under a project root*). It adds no state to this store: the statuses stay in `directories`, the active repository stays `nestedRepoSelection`, and the one fact the store does not record, that a read ended without an answer, lives in the hook. A status read is merged into the stored one by `stores/gitStatusMerge.ts`: a light read brings no `diffStats` and no `upstreamComparison`, and for a branch without an upstream no count of commits ahead, so the stored `diffStats`, `upstreamComparison`, and, on the same branch without an upstream, `ahead` and `aheadBase` are kept. A detached HEAD keeps neither: it is called `HEAD` at every commit, so the name does not show that it moved. A light read that changes nothing else leaves the stored status object as it is. The context rail's Git badge counts the changed files of every listed repository together, with the same root the Git tab passes and the same list and rows (`useProjectRepositories` with `background`, `countChangedFiles`), so it agrees with what the Git tab lists whichever repository is active: a folder row that is a listed repository is not counted beside that repository's files. While the badge can show, the rail reads those statuses itself, since nothing else does until a git surface opens (agent-tool hints carry the session directory, which is the root). While the Work Status card hides the badge it reads only a remembered nested selection's status, once and again on each refresh hint for the root or that repository, because the card's readout of that repository has no other reader for a root hint
 - worktree bootstrap polling and session/worktree machinery stay keyed on the project root even while a nested repository is selected; only git data and actions follow the selection
 - runtime reset replaces all live entries with that runtime's persisted branch seeds and invalidates old completions
@@ -1233,6 +1284,15 @@ start or reconnect and also for a folder outside every project (a chat): only
 with no session open does startup load an unknown folder under the active
 project. Borrowing the active project's catalog for an open chat offered that
 project's agents, which the session cannot run (#5522).
+An agent id shown anywhere is named the same way: `agentLabelById` reads the
+catalog of the directory that agent runs in (the transcript, side chat, child or
+dispatch target) and keeps an id that catalog does not hold exactly as written.
+Until a catalog arrives a built-in keeps its translation; English only
+capitalizes the id, so there the id itself shows. `subagent` stands for a run
+that names no agent and is not an id. Two agents can share a display name, so
+the delete confirmation in Settings also names the id.
+OpenCode drops a switched-off agent from its catalog, so `knownAgentsByDirectory`
+remembers names seen since start for the Settings list only.
 A chat draft has no folder until its first character, so it reads the managed
 Chats root, on start or reconnect too, where its commands and skills already
 come from, and starts on the Chats defaults. The app's directory stays on the project, so opening a session in
@@ -1669,8 +1729,8 @@ After meaningful Git/PR store changes, verify manually:
 - Pin intent can precede creation of its tab and remains transient. Moving a tab or sending pins a preview. Multi-run members reuse their shared tab slot without changing its preview state. Apart from that slot, opening, pinning, dragging or moving a tab never closes another pinned tab.
 - Multi-run lanes receive standing project context like ordinary sends. A lane's goal starts before its prompt; goal failure leaves it unstarted, and prompt failure stops that goal because a goal without a turn never settles and blocks auto-fusion. A failed unpopulated checkout is removed with its branch.
 - A folded work has no selectable child rows, so range selection cannot include its hidden sessions. A selected session shown in another scope toggles the same session off.
-- The composer's snippets belong to the server that owns the open chat, the one Settings opens on. The composer reads the session's directory first. A runtime switch, or a chat on another machine, drops the list and retires the reads still running, so a server that does not answer shows no snippets instead of someone else's.
-- Snippet registry authority expires with its directory's load cache because files can change outside this client. Only a complete fresh list can rule out expansion locally. Post-mutation reads bypass pre-mutation requests, and retired callers receive the replacement list. Rename and move update list and editor selection together.
+- The composer's snippets belong to the server that owns the open chat, the one Settings opens on. The composer reads the session's directory first. Highlighting, the `#` picker, sending and Quick Create use one directory per composer, so a `/btw` question or a pinned chat never borrows the main chat's list; a comment uses the directory of the composer that will send it. A runtime switch, or a chat on another machine, drops the list and retires the reads still running, so a server that does not answer shows no snippets instead of someone else's. Reconnecting to the same server keeps an open Quick Create draft.
+- Snippet registry authority expires with its directory's load cache because files can change outside this client. Only a complete fresh list can rule out expansion locally. Post-mutation reads bypass pre-mutation requests, and retired callers receive the replacement list. An expansion or preview overtaken by a write is asked again, so a replaced body is never sent. Rename and move update list and editor selection together.
 
 ### Git and linked-item caches
 
@@ -1694,7 +1754,7 @@ After meaningful Git/PR store changes, verify manually:
 - Terminals, pinned chats, tracker items and PR comparisons can target other directories without changing app navigation. Cross-project Changes and walkthrough targets persist as the panel's own directory because their requested PR selection is memory-only. The rail returns to the panel's project when opening those surfaces.
 - Agent browser tabs always allocate in the background, even when another tab has the same URL, preserving the user's panel visibility and selection. User-requested new tabs also preserve existing tabs; labels follow navigation. Tracker item tabs retain the branch tab beside them, including after the last item closes.
 - Context-panel persistence drops modes the runtime cannot render, including browser tabs in VS Code. A saved-plan tab requires its owner; an unowned legacy saved-plan descriptor cannot revive as an openable plan. Zone sizes migrate from the last-used directory, and preview-to-browser migration rebuilds mode-derived ids and resolves URL collisions.
-- Docked and expanded zone sizes are independent and shared across directories and surfaces. Persistence applies only a sanity bound; actual maximum size depends on available space and minimum chat width. Expanded-zone sidebar closure remains distinguishable from a manual toggle so collapse can restore it. A Work Status overlay closes when inline layout fits again to avoid duplicate content.
+- Docked and expanded zone sizes are independent and shared across directories and surfaces. `expandedContextZone` belongs to the live window. The legacy `expanded` fields in saved views have no effect. Visibility and tab selection stay per directory. Closing or switching away from a zone suspends expansion until that edge is visible again. Persistence applies only a sanity bound; actual maximum size depends on available space and minimum chat width. An automatic sidebar fold is undone on collapse or restart. A Work Status overlay closes when inline layout fits again to avoid duplicate content.
 - Layout eligibility and actual Work Status visibility are transient frame state. Server-owned availability flags are nonpersistent because another runtime may lack those services. Link-driven Settings requests are consumed once.
 - Hidden-section sets preserve visibility of newly introduced sections. The last visible mobile drawer tab cannot be removed because the drawer still needs content. Full-page surfaces remain mutually exclusive, and disabling a feature closes any corresponding open surface.
 - Archived buckets begin hidden until preferences hydrate so archived sessions cannot flash at startup. VS Code keeps its compact inline archive behavior while other runtimes use the Archive page. Shared sections and pin lists reset to built-ins on runtime changes; the boot-time ownership check waits for runtime selection so a restored host keeps its own saved sections.

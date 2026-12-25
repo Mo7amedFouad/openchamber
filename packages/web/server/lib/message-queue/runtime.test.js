@@ -237,7 +237,9 @@ describe('scheduled task items', () => {
     await vi.waitFor(() => {
       expect(openCode.state.switched).toEqual([]);
       expect(openCode.state.sent).toHaveLength(1);
-      expect(openCode.state.sent[0].body).toEqual({ text: 'follow up' });
+      expect(openCode.state.sent[0].body).toEqual({
+        text: 'follow up', metadata: { source: 'openchamber-schedule', schedule: { id: 'task-1' } },
+      });
       expect(runtime.sessionSnapshot(SESSION).items).toEqual([]);
       expect(results).toEqual([{ task: { projectId: 'project-1', taskId: 'task-1' }, status: 'sent' }]);
     });
@@ -1910,6 +1912,27 @@ describe('message queue runtime', () => {
         files: [{ uri: 'data:text/plain,hi', name: '/Users/me/Documents/report.txt' }],
       });
     });
+  });
+
+  it.each([
+    ['same-2.mp4', '/Users/me/Movies/same.mp4', 'same-2.mp4'],
+    ['Talk (1080p).mp4', 'C:\\Users\\me\\Talk [1080p].mp4', 'Talk (1080p).mp4'],
+    ['talk.mp4', 'C:\\Users\\me\\talk.mp4', 'C:\\Users\\me\\talk.mp4'],
+    ['talk.mp4', '\\\\nas\\media\\talk.mp4', '\\\\nas\\media\\talk.mp4'],
+  ])('names %s from %s so its citation still matches, leaving the path note intact', async (filename, agentPath, name) => {
+    const { runtime, openCode, emit } = createRuntime();
+    runtime.start();
+    const dataUrl = `data:text/plain;base64,${Buffer.from(`File on disk: ${agentPath}\n`).toString('base64')}`;
+    await runtime.enqueue(SESSION, DIRECTORY, item({
+      text: `watch [${filename}]`,
+      attachments: [{ id: 'a', filename, mimeType: 'text/plain', size: 1, source: 'local', dataUrl, agentPath, serverPath: agentPath }],
+    }));
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await vi.waitFor(() => {
+      expect(openCode.state.sent.at(-1)?.body).toEqual({ text: `watch [${filename}]`, files: [{ uri: dataUrl, name }] });
+    });
+    runtime.stop();
+    await runtime.flush();
   });
 
   it('admits captured context as synthetic messages and still runs a queued command through the command route', async () => {

@@ -106,6 +106,15 @@ reads a plan body. The panel shows counts and names, and reading every pinned
 plan off disk to show a number would make opening the panel cost what sending a
 message costs.
 
+Each pinned note carries its `origin`, the chat it was taken from: `{ sessionId,
+messageId? }`, or `null` for a note with none. A text copy pinned for a session
+on another machine has no `origin` field, because its note lives in the other
+machine's project. The phone's pinned row shows a note only when its origin is
+none or its own session, so a client must be able to tell "no origin" from "the
+server did not say" (an older server), which is why none is an explicit `null`.
+
+A session with nothing pinned answers without reading the project.
+
 ## Failure behaviour
 
 Nothing here may fail a send. A message without its background costs the agent
@@ -125,6 +134,8 @@ fact must stay out of the repository. Told only to skip what the docs already
 held, agents saved every new project rule to memory, the one-call path: a store
 grew to hundreds of entries, many copying module docs, and the rules never
 reached a teammate's agents. Unfinished work goes to project todos and plans.
+A lead gets a narrower save rule: corrections to how it leads go in its brief
+(`../session-lead/`).
 
 The save rule also says to save before the final reply. The chat shows only the
 last step's text as the answer, so an agent that answered, then saved, then
@@ -137,11 +148,21 @@ already has. When the session's pins or the project's notes and plans cannot be
 read, the pinned entry is left out, so the session keeps the one it holds: an
 empty block would remove the user's pinned context over a read that failed. A
 session with nothing pinned clears the entry without reading the project, so an
-unpin still takes effect while the project cannot be read. A pinned plan whose
+unpin still takes effect while the project cannot be read. The tool entries stay as the session
+holds them too while its metadata cannot be read: only the metadata says
+whether it is a lead or a Squad worker, and guessing "ordinary" would swap in
+rules that contradict its own and append both versions to its history. Entries
+the agent has no tool for are still removed. A pinned plan whose
 markdown cannot be read stays in the block marked `(plan content unavailable)`
 rather than disappearing, so one broken attachment does not shrink the context
-silently. The summary route answers with empty counts when its read fails, so
-the panel shows nothing rather than an error.
+silently. The summary fails when the session's pins or its pinned notes and
+plans cannot be read, and its route answers 500. It used to answer empty lists,
+and a client could not tell "nothing pinned" from "could not read": the phone's
+pinned row would drop its notes on a failed read. A client keeps the last answer
+it had and shows nothing new. When only the shared plans cannot be read
+(`sharedPlansError` of the project context), the summary answers 200 with what
+was read and names the pinned plans it could not find in `unreadablePlans`, so a
+client keeps those and takes the rest. Memory counts that will not load still read as 0.
 
 Each of the pinned and memory entries is cut at 8,000 characters, and says so.
 The memory index is fitted to that budget before it is cut: whole titles, newest

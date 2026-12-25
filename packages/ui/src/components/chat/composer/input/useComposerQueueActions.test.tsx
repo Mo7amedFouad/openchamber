@@ -11,8 +11,10 @@ import { useInputStore } from '@/sync/input-store';
 import type { MessageQueueTarget, QueuedMessage } from '@/stores/messageQueueStore';
 import type { ComposerSendHandlers } from './composerSendHandlers';
 import { useComposerQueueActions } from './useComposerQueueActions';
+import { offerComposerVideo, useComposerVideoOffer, videoDraftKey } from './useComposerFileIntake';
+import type { ComposerReference } from '../composerReferences';
 
-type Session = { identity: ChatDraftIdentity; target: MessageQueueTarget; text: string };
+type Session = { identity: ChatDraftIdentity; target: MessageQueueTarget; text: string; references?: ComposerReference[]; reveal?: React.Dispatch<React.SetStateAction<string | null>> };
 const sessionA: Session = {
     identity: { runtimeKey: 'runtime', directory: '/repo', sessionId: 'ses_a' },
     target: { runtimeKey: 'runtime', directory: '/repo', sessionId: 'ses_a' },
@@ -35,6 +37,7 @@ let composerMessage = '';
 let takenForEdit: QueuedMessage | null = null;
 let takeForEdit: Promise<void> = Promise.resolve();
 const shownDraft: React.RefObject<ChatDraftIdentity | null> = { current: null };
+const composerRef = { current: null };
 const restoredDrafts: Array<{ sessionId: string | null | undefined; text: string }> = [];
 let mentionRead: Promise<void> = Promise.resolve();
 let queueWrite: Promise<void> = Promise.resolve();
@@ -63,6 +66,7 @@ const waitForPendingAttachments = async (): Promise<boolean> => {
 
 function Probe({ session }: { session: Session }) {
     useHeldQueuedSendRestore(getChatDraftIdentityKey(session.identity), null);
+    useComposerVideoOffer(composerRef, videoDraftKey(session.identity, null));
     React.useEffect(() => { shownDraft.current = session.identity; }, [session.identity]);
     queueActions = useComposerQueueActions({
         inlineContext: {
@@ -81,7 +85,7 @@ function Probe({ session }: { session: Session }) {
                 writeChatDraft(target, '', []);
             },
         },
-        editorState: { composerRef: { current: null } },
+        editorState: { composerRef },
         sendHandlers,
         sendAvailability: { getCurrentInputSnapshot: () => ({ message: session.text, hasContent: true }) },
         sessionScope: {
@@ -105,10 +109,11 @@ function Probe({ session }: { session: Session }) {
             },
         },
         language: {
-            guestCommands: [], readSessionMentionsBeforeSend: async () => true, linkedReferences: [],
+            guestCommands: [], readSessionMentionsBeforeSend: async () => true, linkedReferences: session.references ?? [],
+            setOpenSharedPageKey: session.reveal ?? (() => {}),
             availableSkills: [], referenceLinksIn: () => [], sessionMentionsIn: () => [], rememberSessionMentions: () => {},
         },
-        selection: { currentProviderId: 'provider', currentModelId: 'model', mailboxTarget: null, currentAgentName: undefined, currentVariant: 'high' },
+        selection: { currentProviderId: 'provider', currentModelId: 'model', currentModelMetadata: undefined, mailboxTarget: null, currentAgentName: undefined, currentVariant: 'high' },
         mentionAttachments: {
             sanitizeAttachmentsForSend: (attachments) => [...(attachments ?? [])],
             prepareReadOnSendMentions: async () => {
@@ -156,6 +161,25 @@ beforeEach(() => {
     render(sessionA);
 });
 
+test('queueing stops on a pending page, then keeps its position with a marker when ready', async () => {
+    const link = 'https://share.test/p/rp_1';
+    const text = `explain ${link} please`;
+    const page: ComposerReference = {
+        kind: 'shared-page', shareKey: 'rp_1', receivedId: null, host: 'share.test', link,
+        title: null, opened: false, contextText: '',
+    };
+    const revealed: React.SetStateAction<string | null>[] = [];
+    render({ ...sessionA, text, references: [page], reveal: (key) => revealed.push(key) });
+    await act(async () => { await queueActions.handleQueueMessage(); });
+    expect(queued).toEqual([]);
+    expect(revealed).toEqual(['shared-page:rp_1']);
+    render({ ...sessionA, text, references: [{ ...page, receivedId: 'rp_1', opened: true, title: 'Page', contextText: 'prepared page' }] });
+    await act(async () => { await queueActions.handleQueueMessage(); });
+    expect(/^explain \[Page [a-f0-9]{8}\] please$/.test(queued[0].content)).toBe(true);
+    expect(queuedInputs[0]).toMatchObject({ text: queued[0].content });
+    expect(queuedContext[0]).toMatchObject({ text: `${queued[0].content.slice(8, -7)}\nprepared page` });
+});
+
 afterEach(() => {
     act(() => { root.unmount(); });
     dom.restore();
@@ -163,6 +187,28 @@ afterEach(() => {
 });
 
 describe('queueing while picked files are still read', () => {
+    test('a video picked during a file read stops both resumed and fresh Queue actions', async () => {
+        fileReadsPending = true;
+        const pending = queueActions.handleQueueMessage();
+        await Promise.resolve();
+        expect(fileReadWaits).toBe(1);
+        let offer: ReturnType<typeof offerComposerVideo>;
+        act(() => {
+            offer = offerComposerVideo(composerRef, {
+                draftKey: videoDraftKey(sessionA.identity, null),
+                file: new File(['video'], 'clip.mp4', { type: 'video/mp4' }),
+                target: { bytes: 20 * 1024 * 1024, resolution: 720 }, t: (key) => key, attach: async () => {},
+            });
+        });
+        await finishFileReads();
+        await pending;
+        await queueActions.handleQueueMessage();
+        expect(queued).toEqual([]);
+        act(() => offer?.cancel());
+        await queueActions.handleQueueMessage();
+        expect(queued).toEqual([{ sessionId: sessionA.identity.sessionId, content: sessionA.text }]);
+    });
+
     test('queues /compact without capturing a model the composer only displays', async () => {
         await render({ ...sessionA, text: '/compact' });
         await queueActions.handleQueueMessage();

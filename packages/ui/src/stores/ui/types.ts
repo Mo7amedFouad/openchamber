@@ -15,6 +15,7 @@ import type { CommentLocationRequest } from '@/lib/commentLocation';
 import type { UpstreamKey } from '@/lib/locations/location';
 import type { SelectionQuickReply } from '@/lib/selectionQuickReplies';
 import type { StateCreator } from 'zustand';
+import type { SharedContextPanels } from './sharedPanels';
 
 export type PendingDiffScope = 'working' | 'staged' | 'turn' | 'branch' | 'commit' | 'pr';
 
@@ -133,6 +134,8 @@ export interface UIStore {
   mobileWorkspaceHiddenTabs: string[];
   mobileWorkStatusHiddenSections: string[];
   contextSurfaceZones: ContextZonePlacement;
+  sharedContextPanels: SharedContextPanels | null;
+  sharedPanelsFollowedChat: boolean;
   contextEditorTreeVisible: boolean;
   fileTreeSide: 'left' | 'right';
   contextEditorVisible: boolean;
@@ -140,6 +143,7 @@ export interface UIStore {
   gitSidebarWidth: number;
   workflowsSidebarWidth: number;
   contextZoneSizes: Partial<Record<ContextZone, number>>;
+  expandedContextZone: ContextZone | null;
   contextZoneExpandedChatSizes: Partial<Record<ContextZone, number>>;
   workStatusExpandedSections: Record<string, boolean>;
   messageQueueExpanded: boolean;
@@ -198,6 +202,7 @@ export interface UIStore {
   eventStreamStatus: EventStreamStatus;
   eventStreamHint: string | null;
   showReasoningTraces: boolean;
+  leadModelApprovalEnabled: boolean;
   sessionRecapEnabled: boolean;
   sessionSuggestionEnabled: boolean;
   sessionWorkEnabled: boolean;
@@ -217,6 +222,7 @@ export interface UIStore {
   autoDeleteEnabled: boolean;
   autoSaveEnabled: boolean;
   fileEditorWrapLines: boolean;
+  fileEditorLineBlame: boolean;
   confirmFileTreeMove: boolean;
   layoutAnimations: boolean;
   sidebarEdgePeekEnabled: boolean;
@@ -234,6 +240,7 @@ export interface UIStore {
   messageLimit: number;
   fontSize: number;
   chatFontSize: number;
+  chatLineHeight: number;
   globalDraftStarters: DraftStarterRef[] | null;
   draftStartersVisible: boolean;
   terminalFontSize: number;
@@ -274,6 +281,7 @@ export interface UIStore {
   diffFileTreeWidth: number;
   walkthroughTocWidth: number;
   gitChangesViewMode: 'flat' | 'tree';
+  gitChangesViewModeExplicit: boolean;
   gitShowAllRepositories: boolean;
   lastGitPanelScope: Exclude<PendingDiffScope, 'staged'>;
   toolJsonViewMode: 'summary' | 'formatted' | 'raw';
@@ -346,6 +354,7 @@ export interface UIStore {
   agentMemoryViewedAt: Record<string, number>;
   projectContextTab: string;
   projectKnowledgePlanRequest: { projectContextId: string; planId: string } | null;
+  projectKnowledgeNoteRequest: { projectContextId: string; noteId: string; runtimeKey: string } | null;
   inputSpellcheckEnabled: boolean;
   largeTextPasteBehavior: LargeTextPasteBehavior;
   documentAttachBehavior: DocumentAttachBehavior;
@@ -413,18 +422,20 @@ export interface UIStore {
   reorderContextPanelTabs: (directory: string, activeTabID: string, overTabID: string) => void;
   closeContextPanelTab: (directory: string, tabID: string) => void;
   closeContextFile: (directory: string, filePath: string) => void;
-  closeContextPanelTabs: (directory: string, tabIds: readonly string[]) => void;
+  closeContextPanelTabs: (directory: string, tabIds: readonly string[], options?: { onlyHere?: boolean }) => void;
   closeContextPanel: (directory: string) => void;
   toggleContextPanel: (directory: string) => void;
   closeContextZone: (
     directory: string,
     zone: ContextZone,
-    options?: { returnToPrevious?: boolean; eligibleTabIds?: ReadonlySet<string> },
+    options?: { returnToPrevious?: boolean; eligibleTabIds?: ReadonlySet<string>; onlyHere?: boolean },
   ) => void;
   toggleContextPanelExpanded: (directory: string, zone?: ContextZone) => void;
   setContextZoneSize: (zone: ContextZone, size: number) => void;
   setContextZoneExpandedChatSize: (zone: ContextZone, size: number) => void;
   moveContextSurfaceToZone: (mode: ContextPanelMode, zone: ContextZone) => void;
+  setPanelsRememberedPerFolder: (directory: string, remembered: boolean) => void;
+  showSharedContextPanels: (directory: string, available: readonly ContextPanelMode[], arrived?: readonly ContextPanelMode[]) => void;
   setContextRailDock: (dock: RailDock) => void;
   setWorkStatusSectionExpanded: (sectionId: string, expanded: boolean) => void;
   setMessageQueueExpanded: (expanded: boolean) => void;
@@ -511,6 +522,7 @@ export interface UIStore {
   setWorktreeArchiveOnDoneEnabled: (value: boolean) => void;
   setAutoSaveEnabled: (value: boolean) => void;
   setFileEditorWrapLines: (value: boolean) => void;
+  setFileEditorLineBlame: (value: boolean) => void;
   setConfirmFileTreeMove: (value: boolean) => void;
   setLayoutAnimations: (value: boolean) => void;
   setSidebarEdgePeekEnabled: (value: boolean) => void;
@@ -527,6 +539,7 @@ export interface UIStore {
   setMessageLimit: (value: number) => void;
   setFontSize: (size: number) => void;
   setChatFontSize: (size: number) => void;
+  setChatLineHeight: (percent: number) => void;
   setGlobalDraftStarters: (refs: DraftStarterRef[]) => void;
   setDraftStartersVisible: (value: boolean) => void;
   setTerminalFontSize: (size: number) => void;
@@ -642,6 +655,8 @@ export interface UIStore {
   openProjectKnowledgePlan: (directory: string, projectContextId: string, planId: string) => void | 'forwarded';
   openWorkflowRunInPanel: (directory: string, selectionKey: string, runId: string, scope: string, revalidate?: () => Promise<void>) => Promise<boolean | 'cancelled'>;
   clearProjectKnowledgePlanRequest: () => void;
+  requestProjectKnowledgeNote: (projectContextId: string, noteId: string) => void;
+  clearProjectKnowledgeNoteRequest: () => void;
   setInputSpellcheckEnabled: (value: boolean) => void;
   setLargeTextPasteBehavior: (value: LargeTextPasteBehavior) => void;
   setDocumentAttachBehavior: (value: DocumentAttachBehavior) => void;

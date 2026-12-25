@@ -30,6 +30,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setWorktreeArchiveOnDoneEnabled'
   | 'setAutoSaveEnabled'
   | 'setFileEditorWrapLines'
+  | 'setFileEditorLineBlame'
   | 'setConfirmFileTreeMove'
   | 'setLayoutAnimations'
   | 'setSidebarEdgePeekEnabled'
@@ -211,6 +212,10 @@ export const createPreferenceActions: UIStoreSlice<
     set({ fileEditorWrapLines: value });
   },
 
+  setFileEditorLineBlame: (value) => {
+    set({ fileEditorLineBlame: value });
+  },
+
   setConfirmFileTreeMove: (value) => {
     set({ confirmFileTreeMove: value });
   },
@@ -318,7 +323,7 @@ export const createPreferenceActions: UIStoreSlice<
   },
 
   setGitChangesViewMode: (mode) => {
-    set({ gitChangesViewMode: mode });
+    set({ gitChangesViewMode: mode, gitChangesViewModeExplicit: true });
   },
 
   setGitShowAllRepositories: (show) => {

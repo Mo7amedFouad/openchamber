@@ -64,11 +64,48 @@ describe('browser control broker', () => {
     }
   });
 
+  test('says no window is connected when the server has no client at all', async () => {
+    const { broker } = createBroker({ listeners: 0, overrides: { connectedClientCount: () => 0 } });
+    try {
+      await broker.request('browser.snapshot', {});
+      throw new Error('expected rejection');
+    } catch (error) {
+      expect(error.status).toBe(503);
+      expect(error.message).toContain('No OpenChamber window is connected');
+      expect(error.message).toContain('Nothing was changed');
+      expect(error.message).not.toContain('web browser tab can display');
+    }
+  });
+
+  test('blames the wrong client only when a client is connected but cannot drive', async () => {
+    const { broker } = createBroker({ listeners: 0, overrides: { connectedClientCount: () => 1 } });
+    try {
+      await broker.request('browser.snapshot', {});
+      throw new Error('expected rejection');
+    } catch (error) {
+      expect(error.status).toBe(503);
+      expect(error.message).toContain('No OpenChamber client connected here can control a page');
+    }
+  });
+
   test('surfaces a client-reported failure with its message', async () => {
     const { broker, emitted } = createBroker();
     const inflight = broker.request('browser.click', { selector: '#missing' });
     broker.resolve(emitted[0].requestId, { ok: false, error: 'No element matches #missing' });
     await expect(inflight).rejects.toThrow('No element matches #missing');
+  });
+
+  test('tells the client how long it waits for the answer, within its bounds', async () => {
+    const { broker, emitted } = createBroker({ overrides: { setTimer: () => 1, clearTimer: () => {} } });
+    const inflight = [
+      broker.request('browser.snapshot', {}),
+      broker.request('browser.snapshot', {}, { timeoutMs: 5_000 }),
+      broker.request('browser.snapshot', {}, { timeoutMs: 999_999 }),
+    ];
+    expect(emitted.map((request) => request.timeoutMs)).toEqual([20_000, 5_000, 120_000]);
+
+    for (const { requestId } of emitted) broker.resolve(requestId, { ok: true, data: null });
+    await Promise.all(inflight);
   });
 
   test('times out when the client accepted the request and never answered', async () => {

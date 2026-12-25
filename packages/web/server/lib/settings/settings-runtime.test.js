@@ -1072,6 +1072,11 @@ describe('settings runtime', () => {
       await runtime.persistSettings({ fallbackModel: 'openai/gpt-5.6' });
       await runtime.persistSettings({ accountSwitchProviders: ['anthropic'] });
       expect(onManagedPluginSettingsChanged).toHaveBeenCalledTimes(3);
+
+      // The title model reaches OpenCode through the managed config.
+      await runtime.persistSettings({ titleModelOverride: 'openai/gpt-5.6-mini', titleModelVariant: '' });
+      await runtime.persistSettings({ titleModelVariant: 'low' });
+      expect(onManagedPluginSettingsChanged).toHaveBeenCalledTimes(5);
     } finally {
       await cleanup();
     }
@@ -2193,6 +2198,68 @@ describe('settings runtime with the real sanitizer', () => {
         themeVariant: { value: 'dark', updatedAt: expect.any(Number) },
         fallbackModel: { value: 'openai/gpt-5', updatedAt: 1 },
       });
+    } finally {
+      await fsPromises.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('ignores a goal budget that rounds down to 0 and keeps saving settings', async () => {
+    const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-goal-budget-'));
+    try {
+      const settingsFilePath = path.join(tempRoot, 'settings.json');
+      const runtime = await createRealSanitizerRuntime(settingsFilePath);
+      await runtime.persistSettings({ sessionGoalDefaultBudget: 50_000 });
+
+      const ignored = await runtime.persistSettings({ sessionGoalDefaultBudget: 0.5 });
+      expect(ignored.sessionGoalDefaultBudget).toBe(50_000);
+      const saved = await runtime.persistSettings({ themeVariant: 'dark' });
+      expect(saved.themeVariant).toBe('dark');
+      expect(await runtime.readSettingsFromDisk()).toMatchObject({ themeVariant: 'dark', sessionGoalDefaultBudget: 50_000 });
+    } finally {
+      await fsPromises.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('reads projects and keeps saving over a goal budget of 0.5 stored by an older VS Code extension', async () => {
+    const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-stored-goal-budget-'));
+    try {
+      const projectPath = path.join(tempRoot, 'project');
+      await fsPromises.mkdir(projectPath);
+      const settingsFilePath = path.join(tempRoot, 'settings.json');
+      const preferencesFilePath = path.join(tempRoot, 'preferences.json');
+      const projectId = createProjectIdFromPath(projectPath);
+      await fsPromises.writeFile(settingsFilePath, JSON.stringify({
+        projects: [{ id: projectId, path: projectPath }],
+        activeProjectId: projectId,
+        sessionGoalDefaultBudget: 0.5,
+      }));
+      await fsPromises.writeFile(preferencesFilePath, JSON.stringify({
+        version: 1,
+        fields: { sessionGoalDefaultBudget: { value: 0.5, updatedAt: 1 } },
+      }));
+      const project = expect.objectContaining({ id: projectId, path: projectPath });
+
+      const runtime = await createRealSanitizerRuntime(settingsFilePath);
+      expect((await runtime.readSettingsFromDiskMigrated()).projects).toEqual([project]);
+      expect(await runtime.persistSettings({ themeVariant: 'dark' })).toMatchObject({ themeVariant: 'dark', projects: [project] });
+      const replaced = await runtime.persistSettings({ sessionGoalDefaultBudget: 75_000 });
+      expect(replaced).toMatchObject({ sessionGoalDefaultBudget: 75_000, themeVariant: 'dark', projects: [project] });
+      expect(JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8')).sessionGoalDefaultBudget).toBe(75_000);
+      expect(JSON.parse(await fsPromises.readFile(preferencesFilePath, 'utf8')).fields.sessionGoalDefaultBudget.value).toBe(75_000);
+    } finally {
+      await fsPromises.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('still refuses to overwrite a settings file that holds a goal budget of 0', async () => {
+    const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-zero-goal-budget-'));
+    try {
+      const settingsFilePath = path.join(tempRoot, 'settings.json');
+      const stored = JSON.stringify({ sessionGoalDefaultBudget: 0 });
+      await fsPromises.writeFile(settingsFilePath, stored);
+      const runtime = await createRealSanitizerRuntime(settingsFilePath);
+      await expect(runtime.persistSettings({ themeVariant: 'dark' })).rejects.toThrow('settings.json');
+      expect(await fsPromises.readFile(settingsFilePath, 'utf8')).toBe(stored);
     } finally {
       await fsPromises.rm(tempRoot, { recursive: true, force: true });
     }

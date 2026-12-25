@@ -268,6 +268,9 @@
     "nodeAgentSlots": {
       "scope": "instance"
     },
+    "nodeIcon": {
+      "scope": "instance"
+    },
     "autoIncludesLocal": {
       "scope": "instance"
     },
@@ -586,6 +589,9 @@
     "gitChangesViewMode": {
       "scope": "profile"
     },
+    "gitChangesViewModeExplicit": {
+      "scope": "profile"
+    },
     "gitmojiEnabled": {
       "scope": "profile"
     },
@@ -609,6 +615,13 @@
     },
     "fileEditorWrapLines": {
       "scope": "profile"
+    },
+    "fileEditorLineBlame": {
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop"
+      ]
     },
     "confirmFileTreeMove": {
       "scope": "profile"
@@ -755,6 +768,10 @@
       "scope": "profile",
       "perSurface": true
     },
+    "chatLineHeight": {
+      "scope": "profile",
+      "perSurface": true
+    },
     "terminalFontSize": {
       "scope": "profile",
       "perSurface": true
@@ -822,6 +839,12 @@
     "walkthroughModelVariant": {
       "scope": "profile"
     },
+    "titleModelOverride": {
+      "scope": "profile"
+    },
+    "titleModelVariant": {
+      "scope": "profile"
+    },
     "fallbackModel": {
       "scope": "profile"
     },
@@ -869,6 +892,14 @@
     },
     "providerOrder": {
       "scope": "profile"
+    },
+    "leadModelApprovalEnabled": {
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
     },
     "sessionRecapEnabled": {
       "scope": "profile",
@@ -1144,6 +1175,10 @@
       "local": true
     },
     "contextSurfaceZones": {
+      "scope": "device",
+      "local": true
+    },
+    "sharedContextPanels": {
       "scope": "device",
       "local": true
     },

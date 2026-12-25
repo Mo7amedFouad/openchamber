@@ -35,6 +35,15 @@ Server-owned scheduled task runtime and routes for OpenChamber-only automation.
   chat folder, the worktree and the session for a new-session task, and before
   the prompt is queued for an existing-session task. A skipped run leaves
   `lastStatus: 'skipped'` with the reason in `lastError` and no session.
+- With `execution.checkOnChange`, a run whose check output equals the output of
+  the last run that sent the prompt is skipped. `state.lastCheckDigest` holds
+  that output as a hash, together with the check command and the target session.
+  It is server-owned and never taken from a client's save. A check that finds
+  nothing clears it, and so does a queued prompt that failed or was cancelled; a check
+  that errors leaves it.
+- A prompt sent to an existing session names its task. Its text starts with
+  `Scheduled task "<name>":` and its metadata is
+  `{ source: 'openchamber-schedule', schedule: { id, name } }`.
 
 ## The check before a run
 
@@ -80,6 +89,32 @@ opens. `counts` reads only the stored project configs, which hold the loops of
 the last sync too, so a project folder on an unreachable disk cannot hold the
 answer up. A project whose config fails to read is missing from the answer: 0
 would claim it has no tasks. Chats are counted under their public id.
+
+### Why skipping an unchanged finding is opt-in
+
+Many checks print the same text while there is still work: a list of open
+issues the task handles one at a time, a counter, `echo ready`. Skipping those
+by default would stop existing tasks after their first run. A standing duty
+("keep my disk free") turns `checkOnChange` on, and the author makes the check
+print only what should wake the session, without a timestamp or an exact byte
+count. Run now follows the same rule, because it shows what the next scheduled
+run would do.
+
+The state keeps a hash, since the output can be 64 KB, can hold private data,
+and the state goes to every client that lists tasks. The whole captured output
+is hashed, not the 8,000 characters the prompt gets. The check command and the
+target are part of the hash, so an edited check or another session starts
+fresh. The digest is written when the prompt enters the queue and compared with
+the stored task, so a second server does not repeat the finding.
+
+### Why the schedule is named in the text and in metadata
+
+OpenCode does not show prompt metadata to the model, so the first line of the
+text tells the session that nobody typed the message; the person reading the
+chat sees the same line. Metadata carries the `schedule: { id }` marker of
+OpenCode's own scheduler, which lead chats and waiting pages already read as a
+message the user did not write. A slash command has to start the text and its
+endpoint takes no metadata, so a hidden note before the command names the task.
 
 ### Why exit 1 skips and every other failure is an error
 
@@ -187,7 +222,12 @@ started with lost the edit and recreated the deleted task, so `consume` turns of
 the stored task, and only while it still names the same time. A task moved to
 another time keeps that time armed, and a deleted one stays deleted. The write's
 `guard` refuses when the definition changed after the read, and `consume` reads
-it again.
+it again. Another save can land between consumption and the outcome write.
+Each outcome attempt resolves the next time under the project write lock.
+An unchanged schedule keeps the finish time as its reference so crossing a
+cron boundary while waiting for the lock cannot drop a run. An edited schedule
+uses the time of the write. A save can still carry the previous `nextRunAt`
+until its scheduler syncs, so that value alone cannot establish a new occurrence.
 
 ### Why target discovery caches directory membership and not each session
 
@@ -334,8 +374,16 @@ in shared project config under the project write lock:
 
 - Writes `state.lastScheduledFor` to the armed `nextRunAt` timestamp and advances
   `state.nextRunAt` to the following occurrence.
-- A second instance that loses the claim skips session creation and reschedules
-  from the winner's persisted `nextRunAt`.
+- Each timer keeps the schedule and time that armed it across minute checks and
+  queueing. A session record can refresh the cached task without changing that
+  timer. Both execution paths check the schedule and target under the lock.
+  After an edit the losing server follows the new schedule. A delivery retry
+  or a folder wait has its own timer and cannot serve as a regular occurrence.
+- Recovery of a timed-out admission requires the stored retry for the same due
+  time and attempt. A successful admission clears it but keeps `lastScheduledFor`.
+  A failed admission releases `lastScheduledFor` before retrying, so a second
+  server must also check that its attempt follows the stored attempt. Otherwise
+  both servers can spend the same attempt and start separate retry loops.
 - Project config writes also take a cross-process `.json.lock` file so the
   read-modify-write is serialized across processes, not only within one process.
 - `syncAllProjects` (startup and every full resync) syncs each registered
@@ -412,8 +460,29 @@ and cancels queued prompts. Run now can still admit a new prompt on a paused tas
 A paused task can keep a stale target. The
 target must be active and belong to the task project or its linked worktree.
 Another registered project owns its exact checkout. Chats targets must remain
-inside the chats scope. Missing targets return 404; archived or foreign targets
-return 409, including through Run now.
+inside the chats scope. Missing targets return 404; foreign targets return 409.
+An archived target returns 409 on save, on a timer attempt, before a queued
+prompt is sent, and for `schedule.run` from an agent or the CLI.
+
+Only the app's **Run now** button brings an archived target back. Its POST route
+passes `restoreArchived`, which defaults to off everywhere else, so a new caller
+of the task service cannot revive a session the user put away. The flag also
+follows the button into a one-time task already waiting for its folder or a
+retry. That click still claims, retries and consumes the scheduled occurrence,
+and the timer attempts after it do not restore.
+
+The restore is the last step before the prompt is queued: after the target's
+ownership and trust, the caller's permission and the task's own check. A run the
+check skips leaves the session archived. The target, the task and the permission
+are read again right before the write, inside the archive's per-session queue
+(`unarchiveIf`), so a task deleted while an earlier archive operation runs leaves
+the session archived. The target is validated as active after the write. A subsession comes back only while its parent (`sessionParentId`)
+exists and is active, the rule the Archive page follows; `archiveState` decides
+that because it honors the legacy archive entry and reports an unreadable state
+instead of calling it active. A refused or failed restore returns 409 and queues
+nothing. If OpenCode restored the session but its legacy archive entry could not
+be removed, the session still counts as archived here and the next click tries
+again.
 
 `resolveExecutionDirectory` on the task service returns the project checkout
 or Chats root after scope ID normalization. For a target task it reuses
@@ -773,6 +842,7 @@ retain the journal when absence cannot be confirmed.
   - Discovery of `.agents/loops/*.md` (project scope, ancestors up to the worktree root) and `~/.agents/loops/*.md` (user scope)
   - Frontmatter parsing into scheduled-task definitions
   - `syncProject` reconciles discovered loops with the persisted task list on every project sync (startup, task list load, task save/delete)
+  - A loop that takes over a plain task records that task's deletion for account sync before the write, as deleting it through the API does. Account sync never infers a task delete from a task missing on disk (`../account-sync/DOCUMENTATION.md`, *tasks*)
 
 - `packages/web/server/lib/scheduled-tasks/routes.ts`
   - Scheduled task CRUD endpoints
@@ -982,7 +1052,7 @@ project write lock on every `syncProject` when the project path is known:
   - `stop()`
   - `syncAllProjects()`
   - `syncProject(projectId)`
-  - `runNow(projectId, taskId)`
+  - `runNow(projectId, taskId, mayStart?, restoreArchived?)`
 
 ## Public exports (routes.js)
 

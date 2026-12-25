@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
 import type { SessionActivityProbe } from '../opencode/session-activity.js';
+import { mergeAsked } from './asked.js';
 import type { DispatchEntry } from './runtime.js';
 
 interface StoreOptions {
@@ -20,6 +21,8 @@ const owesNothing = (entry: DispatchEntry) => Boolean(entry.follow)
   && !entry.awaitingTurn && !entry.messageId && !entry.targetIdleId && !entry.held && !entry.outgoing
   && !entry.watching && !entry.waiting && !entry.checkIn;
 
+export const hasSettled = (entry: DispatchEntry) => owesNothing({ ...entry, waiting: undefined });
+
 const longestIdleFirst = (left: DispatchEntry, right: DispatchEntry) => {
   const leftCursor = left.afterIdleId ?? '';
   const rightCursor = right.afterIdleId ?? '';
@@ -33,8 +36,10 @@ interface Change {
   after: DispatchEntry | undefined;
 }
 
-const samePair = (left: DispatchEntry, right: DispatchEntry) =>
-  left.sessionId === right.sessionId && left.parentSessionId === right.parentSessionId && left.remoteOwner?.hub === right.remoteOwner?.hub;
+type SentMessage = Pick<DispatchEntry, 'sessionId' | 'parentSessionId' | 'remoteOwner' | 'dispatchedAt' | 'asked'>;
+
+const samePair = (left: DispatchEntry, right: SentMessage) =>
+  !left.lastMessage && left.sessionId === right.sessionId && left.parentSessionId === right.parentSessionId && left.remoteOwner?.hub === right.remoteOwner?.hub;
 
 export function createDispatchResultStore({ filePath, entries, readFile, version, maxEntries, readRunning, busyHere }: StoreOptions) {
   const saved = new Map<string, DispatchEntry>();
@@ -105,12 +110,42 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
     return (entry) => owesNothing(entry) && !running[entry.sessionId] && !busyHere(entry.sessionId);
   };
 
+  const markSent = async (local: DispatchEntry, sent: SentMessage) => {
+    const mark = (entry: DispatchEntry) => {
+      entry.awaitingTurn = true;
+      entry.promptedAt = sent.dispatchedAt;
+      mergeAsked(entry, sent.asked);
+      return persist([entry.id]);
+    };
+    await mark(local).catch((cause: unknown) => {
+      const adopted = entries.get(local.id);
+      if (!adopted || adopted === local) throw cause;
+      return mark(adopted);
+    }).catch((cause: unknown) => {
+      console.warn(`[dispatch-results] could not mark ${sent.sessionId} as owing ${sent.parentSessionId} an answer; it may give its place before that answer:`, cause instanceof Error ? cause.message : cause);
+    });
+  };
+
+  const noteSent = async (sent: SentMessage) => {
+    const findLocal = () => Array.from(entries.values()).find((candidate) => samePair(candidate, sent));
+    if (!findLocal()) {
+      await enqueue(async () => {
+        const stored = (await readFile()).find((candidate) => samePair(candidate, sent));
+        if (stored && !entries.has(stored.id)) adopt(stored.id, stored);
+      });
+    }
+    const local = findLocal();
+    if (local) await markSent(local, sent);
+    return local !== undefined;
+  };
+
   const register = async (entry: DispatchEntry) => {
-    const foldsHere = Array.from(entries.values()).some((candidate) => candidate.follow && samePair(candidate, entry));
+    const takesPrompt = (candidate: DispatchEntry) => candidate.follow && samePair(candidate, entry);
+    const foldsHere = Array.from(entries.values()).some(takesPrompt);
     const readBefore = !foldsHere && entries.size >= maxEntries ? await readCanYield() : undefined;
     const registered = await enqueue(async () => {
       const claim = (canYield: CanYield | null | undefined) => update((latest, next) => {
-        const follower = Array.from(latest.values()).find((candidate) => candidate.follow && samePair(candidate, entry));
+        const follower = Array.from(latest.values()).find(takesPrompt);
         if (follower) {
           if (entries.has(follower.id)) return { follower, freed: [] };
           const asked = { ...follower, awaitingTurn: true as const };
@@ -148,18 +183,15 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
       throw new Error(`too many saved result subscriptions (limit: ${maxEntries} across all parent sessions). OpenChamber could not find an idle session that had answered and could give up its place, or could not read which sessions were active`);
     }
     const local = entries.get(registered.id);
-    if (local && !local.awaitingTurn) {
-      local.awaitingTurn = true;
-      await persist([registered.id]).catch((cause: unknown) => {
-        console.warn(`[dispatch-results] could not mark ${entry.sessionId} as owing ${entry.parentSessionId} an answer; it may give its place before that answer:`, cause instanceof Error ? cause.message : cause);
-      });
+    if (local && local.id !== entry.id) {
+      await markSent(local, entry);
     }
     return registered;
   };
 
   const persist = (ids: string[]) => {
     if (ids.length === 0) return Promise.resolve();
-    const changes = ids.map((id): Change => {
+    const changes = [...new Set(ids)].map((id): Change => {
       const previous = planned.get(id);
       const change = {
         id,
@@ -206,5 +238,5 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
     });
   };
 
-  return { load, register, persist, flush: () => writePromise };
+  return { load, register, noteSent, persist, flush: () => writePromise };
 }

@@ -2,7 +2,7 @@ import React from 'react';
 import { createChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { createPortal, flushSync } from 'react-dom';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useChatColumnActions, useChatSessionSelection } from '../chatColumnSession';
+import { ChatTranscriptDirectoryContext, useChatColumnActions, useChatSessionSelection } from '../chatColumnSession';
 import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
 import { useSessionDirectory } from '@/sync/sync-context';
 import { useInputStore } from '@/sync/input-store';
@@ -14,8 +14,7 @@ import { Icon } from "@/components/icon/Icon";
 import { PROJECT_NOTE_BODY_MAX_LENGTH } from '@/lib/projectContextApi';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 import { summarizeSelectionForNotes } from '@/lib/smallModel';
-import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
-import { useSpaceProjectDirectory } from '@/lib/spaces/spaces-store';
+import { useSelectionProjectRef } from './useSelectionProjectRef';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useElementSize } from '@/hooks/useElementSize';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -42,7 +41,7 @@ import { useGuestSelectionActions } from './useGuestSelectionActions';
 import { resolveShadowSelectionRange } from './shadowSelection';
 import { registerActiveSelectionToolbar } from '@/lib/addSelectionToChat';
 import { frameRectInApp, onFrameSelection } from './frameSelection';
-import { ownedSelectionRange, renderedDiffHost } from './selectionOwner';
+import { noteOrigin, ownedSelectionRange, renderedDiffHost } from './selectionOwner';
 import { captureChatQuoteAnchor, findChatQuoteRoots, type ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
 import { useCommentAnchorRestore } from '@/hooks/useCommentAnchorRestore';
 import {
@@ -119,6 +118,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   const isMenuVisibleRef = React.useRef(false);
   const activeAddToChatCleanupRef = React.useRef<(() => void) | null>(null);
   const currentSessionId = useChatSessionSelection().sessionId;
+  const nestedTranscript = React.useContext(ChatTranscriptDirectoryContext) !== null;
   const { focusInput: focusColumnInput, pinned: columnPinned } = useChatColumnActions();
   const newSessionDraftOpen = useSessionUIStore((state) => state.newSessionDraft?.open);
   const addContextDraft = useInlineCommentDraftStore((state) => state.addDraft);
@@ -420,7 +420,6 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     };
 
     document.addEventListener('selectionchange', handleSelectionChange);
-    
     container.addEventListener('mousedown', handleMouseDown);
     document.addEventListener('mouseup', handleMouseUp);
 
@@ -497,7 +496,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       return;
     }
     if (!selectedText) return;
-    void playReading(selectedText, { summarize: false });
+    void playReading(selectedText, { summarize: false, fromUserGesture: true });
     hideMenu();
     window.getSelection()?.removeAllRanges();
   }, [hideMenu, isReading, playReading, selectedText, stopReading]);
@@ -630,16 +629,12 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   }, [hideMenu]);
 
   const selectionDirectory = effectiveDirectory ?? currentSessionDirectory ?? '';
-  const spaceProjectDirectory = useSpaceProjectDirectory(selectionDirectory);
-  const currentProjectRef = React.useMemo(() => {
-    const resolved = resolveProjectForSessionDirectory(projects, availableWorktreesByProject, selectionDirectory, spaceProjectDirectory);
-    return resolved ? { id: resolved.id, path: resolved.path } : null;
-  }, [availableWorktreesByProject, projects, selectionDirectory, spaceProjectDirectory]);
+  const { currentProjectRef, isRemoteSession } = useSelectionProjectRef(projects, availableWorktreesByProject, selectionDirectory, currentSessionId);
 
   const handleAddToNotes = React.useCallback(async () => {
     if (!selectedText || !currentProjectRef) {
       if (!currentProjectRef) {
-        toast.error(t('chat.textSelection.toast.noProject'));
+        toast.error(t(isRemoteSession ? 'chat.textSelection.toast.remoteNotesUnavailable' : 'chat.textSelection.toast.noProject'));
       }
       return;
     }
@@ -648,8 +643,12 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     notesSelectionRef.current = started;
     try {
       setIsAddingToNotes(true);
-      const noteText = await summarizeSelectionForNotes(selectedTextMarkdown || selectedText, currentSessionId);
-      const insight = normalizeDistilledInsight(noteText);
+      const selection = selectedTextMarkdown || selectedText;
+      const insight = isRemoteSession ? selection.trim() : normalizeDistilledInsight(await summarizeSelectionForNotes(selection, currentSessionId));
+      if (insight.length > PROJECT_NOTE_BODY_MAX_LENGTH) {
+        toast.error(t('chat.textSelection.toast.addToNotesFailed'), { description: t('chat.textSelection.toast.addToNotesTooLong', { limit: PROJECT_NOTE_BODY_MAX_LENGTH }) });
+        return;
+      }
       if (!insight) {
         toast.error(t('chat.textSelection.toast.addToNotesFailed'));
         return;
@@ -657,7 +656,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       const saved = await useProjectContextStore.getState().createNote(currentProjectRef, {
         body: insight,
         source: 'selection',
-        ...(currentSessionId ? { origin: { sessionId: currentSessionId } } : {}),
+        ...(currentSessionId ? { origin: noteOrigin(currentSessionId, nestedTranscript ? null : selectedMessageId) } : {}),
       });
       if (!saved) {
         toast.error(t('chat.textSelection.toast.addToNotesFailed'));
@@ -673,7 +672,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     } finally {
       setIsAddingToNotes(false);
     }
-  }, [currentProjectRef, currentSessionId, hideMenu, selectedText, selectedTextMarkdown, t]);
+  }, [currentProjectRef, currentSessionId, hideMenu, isRemoteSession, nestedTranscript, selectedMessageId, selectedText, selectedTextMarkdown, t]);
 
   const { selectionActions, runSelectionAction } = useGuestSelectionActions({
     entries: guestActions, sessionId: currentSessionId, messageId: selectedMessageId,

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { REPORT_STATES } from '../dispatch-results/report.js';
+import { REPORT_STATES, waitNoteSchema } from '../dispatch-results/report.js';
 import type { createDirections } from './directions.js';
 import type { LeadDigest } from './metadata.js';
 import { assignmentSchema } from '../dispatch-results/assignment.js';
@@ -13,12 +13,19 @@ import { DEFAULT_LANGUAGE, languageName, type Language } from '../walkthrough/la
 const COOLDOWN = 15 * 60_000;
 const count = z.number().int().nonnegative();
 const poolSchema = z.object({
-  poolId: z.string(), goal: z.string(), state: z.string(), revision: count,
+  poolId: z.string(), goal: z.string(), state: z.string(), revision: count, closedAt: count.optional(),
   total: count, done: count, running: count, blocked: count,
+  title: z.string().optional(), summary: z.string().optional(), accepted: count.optional(),
+  outcome: z.enum(['pass', 'fail', 'blocked', 'ready', 'partial']).optional(),
+  followUps: z.array(z.object({
+    key: z.string(), title: z.string().optional(),
+    followUp: z.object({ squadId: z.string(), key: z.string(), attempt: count, findingId: z.string() }),
+  })).optional(),
 });
 export type LeadPool = z.infer<typeof poolSchema>;
 export const evidenceSchema = z.object({
   assignment: assignmentSchema.optional(),
+  wait: waitNoteSchema.optional(),
   id: z.string(), at: count, source: z.enum(['session', 'quota', 'pool']), state: z.string(), text: z.string(),
   sessionId: z.string().optional(), title: z.string().optional(), machine: z.string().optional(), machineId: z.string().optional(),
   poolId: z.string().optional(), watchId: z.string().optional(), batchId: z.string().optional(),
@@ -65,6 +72,7 @@ export function createLeadOverview({ journal, listPools, readWatch, clock, eligi
     fact(owner, {
       id, at: now(), source: 'session', sessionId: sessionID, state: status ?? state,
       text: dispatchResultBody(message.text), title, machine: origin?.name, machineId: origin?.id, assignment: message.metadata.assignment,
+      wait: message.metadata.wait,
     });
     return db().get('SELECT changes() AS inserted')?.inserted === 1;
   };
@@ -85,7 +93,7 @@ export function createLeadOverview({ journal, listPools, readWatch, clock, eligi
       for (const pool of changes) {
         fact(owner, {
           id: `pool:${pool.poolId}:${pool.revision}`, at: now(), source: 'pool',
-          poolId: pool.poolId, state: pool.state, title: pool.goal,
+          poolId: pool.poolId, state: pool.state, title: pool.title || pool.goal,
           queue: { done: pool.done, total: pool.total, running: pool.running, blocked: pool.blocked },
           text: `${pool.done}/${pool.total} done, ${pool.running} running, ${pool.blocked} blocked`,
         });

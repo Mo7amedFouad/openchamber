@@ -81,10 +81,10 @@ import type {
   RepositorySelector,
 } from '@openchamber/ui/lib/api/types';
 import { SourceControlInstanceAliasError, SourceControlInstanceOtherProviderError } from '@openchamber/ui/lib/api/types';
-import { runtimeFetch } from '@openchamber/ui/lib/runtime-fetch';
+import { machinePathOf } from '@openchamber/ui/lib/locations/location';
+import { runtimeFetch, type RuntimeFetchOptions } from '@openchamber/ui/lib/runtime-fetch';
 import { boundReadQuery, capabilitiesQuery, machineScopeQuery } from './source-control-queries';
 import { branchWriteFlags, createItemWrites, writeFlags } from './source-control-item-writes';
-import type { RuntimeFetchOptions } from '@openchamber/ui/lib/runtime-fetch';
 import { parseBindingResponse, resolveBindingReadiness } from '../../server/lib/source-control/binding-contract.js';
 import { normalizeOriginIdentity } from './source-control-origin';
 import { isExtensionProviderId, isProviderUserId } from '../../server/lib/source-control/provider-id.js';
@@ -219,7 +219,7 @@ type PostBody =
   | { disabled: boolean }
   | CreateBody
   | UpdateBody
-  | (MutationBody<SourceControlExistingMutationTarget> & { method: MergeChangeRequestInput['method']; cancel?: boolean })
+  | (MutationBody<SourceControlExistingMutationTarget> & { method: MergeChangeRequestInput['method']; cancel?: boolean; bypassRules?: boolean })
   | (MutationBody<SourceControlExistingMutationTarget> & { body: string })
   | (MutationBody<SourceControlExistingMutationTarget> & { threadId: string; body: string })
   | (MutationBody<SourceControlExistingMutationTarget> & { threadId: string; resolved: boolean })
@@ -413,11 +413,14 @@ export const post = <TResult extends ErrorResponse>(
   path: string,
   body: PostBody,
   query?: URLSearchParams,
-): Promise<TResult> => request<TResult>(fetch, identity, path, {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify(body),
-}, query);
+): Promise<TResult> => {
+  const directory = 'directory' in body ? body.directory : undefined;
+  return request<TResult>(fetch, identity, path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(directory ? { ...body, directory: machinePathOf(directory) } : body),
+  }, query ?? machineScopeQuery(directory));
+};
 
 export function mutationBody(
   payload: SourceControlMutationContext<SourceControlCreateMutationTarget>,
@@ -1325,11 +1328,7 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
     },
     changeRequestCreate: async (payload: CreateChangeRequestInput) => {
       const identity = normalizeIdentity(payload);
-      const context = mutationBody(payload, identity, 'create');
-      const body: CreateBody = {
-        ...context,
-        title: payload.title,
-      };
+      const body: CreateBody = { ...mutationBody(payload, identity, 'create'), title: payload.title };
       if (payload.body !== undefined) body.body = payload.body;
       if (payload.draft !== undefined) body.draft = payload.draft;
       if (payload.remote) body.remote = payload.remote;
@@ -1397,7 +1396,7 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
       const identity = normalizeIdentity(payload);
       const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/merge', {
         ...mutationBody(payload, identity, 'existing'), method: payload.method,
-        cancel: payload.cancel,
+        cancel: payload.cancel, bypassRules: payload.bypassRules,
       });
       return parseMutationReceipt(result, payload, identity, parseMergeMutationResult);
     },

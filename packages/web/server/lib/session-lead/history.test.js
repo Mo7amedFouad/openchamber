@@ -331,10 +331,12 @@ describe('lead history', () => {
     const run = (goal, stale = false) => {
       store.transaction((save) => save(pool));
       const context = reviewContext(journal, owner, goal, { stale, pools: store.owned(owner),
-        evidence: [{ id: 'fact', source: 'session', text: 'Isolated runner available now' }] });
+        evidence: [{ id: 'fact', source: 'session', text: 'Isolated runner available now' },
+          { id: `pool:${pool.poolId}:1`, source: 'pool', text: '1/2 done' }] });
+      expect(context.prompt).not.toMatch(/pool/i);
       const experiment = { kind: 'capacity', action: 'Run verify', check: 'Compare validation latency', reason: 'Avoid delay',
         objectiveQuote: 'Verify in parallel', taskKey: 'verify', feasibilityQuote: 'Isolated runner available now',
-        evidenceIds: ['fact', `pool:${pool.poolId}:${pool.revision}`] };
+        evidenceIds: ['fact', `squad:${pool.poolId.replace('pool_', 'squad_')}:${pool.revision}`] };
       expect(context.accept({ recommendations: [] }).recommendations).toEqual([]);
       return context.accept({ recommendations: [experiment] }).recommendations;
     };
@@ -365,15 +367,69 @@ describe('lead history', () => {
       server.recordReport(owner, 'original', message);
       expect((await read()).evidence).toHaveLength(1);
       expect(broadcast).toHaveBeenCalledExactlyOnceWith({ type: 'openchamber:lead-overview-changed', properties: { sessionId: owner } });
-      pools.push({ poolId: 'pool', goal: 'Verify', revision: 1, state: 'running', total: 1, running: 1, done: 0, blocked: 0 });
+      pools.push({ poolId: 'pool', goal: 'Verify', revision: 1, state: 'running', total: 1, running: 1, done: 0, blocked: 0,
+        title: 'Pages audit', outcome: 'partial', summary: 'Three issues found', accepted: 0 });
       server.poolChanged(owner);
       server.poolChanged(owner);
-      expect((await read()).active).toBe(true);
+      expect(await read()).toMatchObject({ active: true, pools });
       expect(broadcast).toHaveBeenCalledTimes(2);
+      Object.assign(pools[0], { revision: 2, state: 'done', running: 0, done: 1, closedAt: 123456 });
+      server.poolChanged(owner);
+      expect(await read()).toMatchObject({ active: false, pools });
       pools.length = 0;
       server.poolChanged(owner);
       expect((await read()).active).toBe(false);
-      expect(broadcast).toHaveBeenCalledTimes(3);
+      expect(broadcast).toHaveBeenCalledTimes(4);
+    } finally {
+      server.stop();
+    }
+  });
+
+  it('reads a session on another machine as stopped or waiting by its newest report, once that is later than its newest prompt', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1000);
+    const child = { nodeId: 'node', sessionId: 'ses_child', parentSessionId: owner, closedAt: null, createdAt: new Date(500).toISOString() };
+    const server = createSessionLeadServer({
+      dataDir, createError, listPools: () => [], readWatch: () => [], isQuiet: () => false, entries: () => [{ id: owner }], complete: () => true,
+      indexed: (id) => (id === owner ? { id, leadDirectory: dataDir } : null),
+    });
+    const team = () => server.readRemoteTeam(owner);
+    const reports = (id, status, wait) => server.recordReport(owner, id, { ...message, metadata: { ...message.metadata, status, wait, origin: { id: 'node', name: 'Worker' } } });
+    const status = (type) => server.observeRemote({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type } } }, 'node', owner);
+    try {
+      expect(await team()).toBeNull();
+      server.observeDelegations(() => [child], async () => {});
+      expect(await team()).toEqual([expect.objectContaining({ sessionId: 'ses_child', state: 'working' })]);
+      reports('first', 'done');
+      const stopped = [{ sessionId: 'ses_child', machine: 'Worker', state: 'stopped' }];
+      expect(await team()).toEqual(stopped);
+      status('busy');
+      expect(await team()).toEqual([expect.objectContaining({ state: 'working' })]);
+      status('idle');
+      expect(await team()).toEqual(stopped);
+      server.actions.assign(owner, 'next', 'node:ses_child', null, 2000);
+      expect(await team()).toEqual([expect.objectContaining({ state: 'working' })]);
+      vi.setSystemTime(3000);
+      const wait = { since: 2500, at: 3000, minutes: 5, first: 3, reports: 2, waitingFor: 'the build' };
+      reports('second', 'waiting', wait);
+      expect(await team()).toEqual([{ sessionId: 'ses_child', machine: 'Worker', state: 'waiting', wait }]);
+      reports('third', 'done');
+      expect(await team()).toEqual(stopped);
+    } finally {
+      server.stop();
+    }
+  });
+
+  it('tells a lead from its own record while the session index cannot be read', async () => {
+    let metadata = { openchamber: { lead: { at: 1 } } };
+    const server = createSessionLeadServer({
+      dataDir, createError, listPools: () => [], readWatch: () => [], isQuiet: () => false, entries: () => [], complete: () => false,
+      indexed: () => null, ready: async () => false, readSessionMetadata: async () => metadata,
+    });
+    try {
+      expect(await server.isLead(owner)).toBe(true);
+      metadata = {};
+      expect(await server.isLead(owner)).toBe(false);
     } finally {
       server.stop();
     }

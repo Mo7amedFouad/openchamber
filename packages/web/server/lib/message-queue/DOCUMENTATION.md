@@ -207,8 +207,12 @@ the context block back. The payload inside `metadata` is the UI's contract
 
 An attachment's `agentPath` — the file's on-disk location the desktop client
 resolved at intake — travels to OpenCode as the prompt file's `name`, the
-field the model reads as the file identity, falling back to `filename` when
-absent. `filename` itself still rides the attachment unchanged for the UI's
+field the model reads as the file identity. `attachmentWireName` sends
+`filename` instead when the path is absent or its basename differs, because the
+composer renamed the file for its citation. The text cites `[filename]`, so a
+name that does not match would lose the file on Edit. A path note still carries
+the real path in its text. This is the same rule as the UI's
+`lib/attachmentIdentity.ts`. `filename` itself still rides the attachment unchanged for the UI's
 own display.
 
 An attachment's `original` (`{ mimeType, dataUrl, saveOnSend? }`) is the file
@@ -233,7 +237,8 @@ context text. This optional field needs no queue-file migration.
 ## Scheduled items
 
 Scheduled tasks use the same items with an optional `scheduledTask` field
-containing `projectId` and `taskId`. Reuse does not change the target's goal or
+containing `projectId`, `taskId` and `taskName`. The prompt goes out with
+metadata `{ source: 'openchamber-schedule', schedule: { id, name } }`. Reuse does not change the target's goal or
 auto-accept policy. The queue file also records `scheduled: true` for items
 admitted by a timer. Their send guard refuses a paused task. Run now items and
 older queue entries without that marker retain their previous behavior.
