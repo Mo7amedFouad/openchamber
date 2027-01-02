@@ -2180,11 +2180,19 @@ command can leave the queue untouched and delivery can take only part of it.
   two seconds. The branch list's 30-second window has no timer of its own, so
   without these triggers a branch changed outside the app stayed on screen
   until the project changed.
-- Auto previews with the displayed model. A pending answer belongs to the
-  draft and target selection that asked for it. A later manual choice replaces
-  that selection. The pick holds no slot, so two drafts sent at once can both
-  land on a machine's last slot (known residual); agent-started Auto sessions
-  reserve theirs on the machine.
+- Visible drafts with a machine picker read machine activity and the Auto
+  preview independently on mount and every five seconds. Drafts share one
+  activity read and one preview per project and displayed model. Reopening
+  shows the last result while refreshing, even after 30 seconds. A runtime
+  switch discards both. A skeleton means the first read is pending. Unknown
+  means the reading failed, is unavailable or is older than 30 seconds on
+  the hub. A new list invalidates a missing or offline Auto destination.
+  Auto confirms the displayed destination on click and names the machine
+  actually chosen in the row and toast. Send checks that machine again and
+  never switches to another. A draft does not count as a pending start.
+  No usable remote or a known policy prohibition disables these reads.
+  A policy refusal pauses both reads until the policy changes or the draft
+  reopens.
 - In a project draft, the project name in the heading opens the picker.
   The branch trigger sits below the heading. `input/ComposerDraftTitle.tsx`
   keeps both controls with the composer and portals them into the same
@@ -2940,7 +2948,13 @@ and the composer sits under the keyboard for a few frames. The transcript rides 
 morph announces `oc:composer-morph` (`hold` with how far the transcript's end
 moves, `glide` and `release` when it runs without a keyboard), the glide holds every
 automatic end write while a transition runs, lets the geometry land in one
-step, and drives scrollTop on the same curve. Mobile browsers, Android and
+step, and drives scrollTop on the same curve. A glide in either direction
+follows the end while the content grows under it: a sent message mounts and
+gains its reply rows while the keyboard closes, and a downward glide aimed
+only once left it behind the composer until the settled event snapped it up.
+The announced distance includes the working reserve (`workingTailInset`), or
+closing the keyboard during a turn dropped the transcript once more after the
+glide. Mobile browsers, Android and
 reduced motion keep the instant swap.
 
 ### WebKit rules for the keyboard choreography
